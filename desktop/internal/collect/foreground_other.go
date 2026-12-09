@@ -10,7 +10,9 @@ import (
 
 // ForegroundCollector is a no-op where the app cannot see the foreground
 // window; the panel and the protocol still work.
-type ForegroundCollector struct{}
+type ForegroundCollector struct {
+	OnUsage func(app, path string, at time.Time)
+}
 
 func NewForegroundCollector() *ForegroundCollector { return &ForegroundCollector{} }
 

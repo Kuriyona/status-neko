@@ -12,6 +12,7 @@ import (
 	"status-neko/internal/config"
 	"status-neko/internal/model"
 	"status-neko/internal/store"
+	"status-neko/internal/usage"
 )
 
 const pruneInterval = 6 * time.Hour
@@ -35,6 +36,7 @@ type State struct {
 type Engine struct {
 	cfgPath string
 	store   *store.Store
+	usage   *usage.Store
 	ctx     context.Context
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
@@ -52,11 +54,12 @@ type Engine struct {
 }
 
 // New prepares an engine. Call Start to begin collecting.
-func New(cfgPath string, cfg config.Config, st *store.Store) *Engine {
+func New(cfgPath string, cfg config.Config, st *store.Store, us *usage.Store) *Engine {
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &Engine{
 		cfgPath:    cfgPath,
 		store:      st,
+		usage:      us,
 		ctx:        ctx,
 		cancel:     cancel,
 		cfg:        cfg,
@@ -64,6 +67,11 @@ func New(cfgPath string, cfg config.Config, st *store.Store) *Engine {
 		res:        collect.NewResourceCollector(),
 		media:      collect.NewMediaCollector(),
 		fg:         collect.NewForegroundCollector(),
+	}
+	e.fg.OnUsage = func(app, path string, at time.Time) {
+		if err := e.usage.Touch(app, path, at); err != nil {
+			log.Printf("status-neko: app usage: %v", err)
+		}
 	}
 	e.state = State{Collecting: true}
 	return e
@@ -96,6 +104,9 @@ func (e *Engine) Stop() {
 
 // State returns the current snapshot.
 func (e *Engine) State() State { return e.snapshot() }
+
+// Usage returns a copy of the per-app last-used map.
+func (e *Engine) Usage() map[string]usage.Entry { return e.usage.Snapshot() }
 
 // Config returns a copy of the current settings.
 func (e *Engine) Config() config.Config {
@@ -252,6 +263,11 @@ func (e *Engine) pruneLoop() {
 			log.Printf("status-neko: prune: %v", err)
 		} else if n > 0 {
 			log.Printf("status-neko: pruned %d old events", n)
+		}
+		if n, err := e.usage.Prune(cutoff); err != nil {
+			log.Printf("status-neko: prune app usage: %v", err)
+		} else if n > 0 {
+			log.Printf("status-neko: pruned %d expired apps", n)
 		}
 	}
 	prune()

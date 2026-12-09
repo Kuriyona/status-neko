@@ -1,6 +1,6 @@
 # Status Neko for Android
 
-Android 端的本地状态记录器，版本 **0.2.0**。界面用原生 View + Material 3 构建，无 WebView；默认不联网，可选把状态上传到自建接口。
+Android 端的本地状态记录器，版本 **0.3.0**。界面用原生 View + Material 3 构建，无 WebView；默认不联网，可选把状态上传到自建接口。
 
 ## 功能
 
@@ -73,5 +73,5 @@ keytool -genkeypair -keystore release.jks -alias status-neko \
 
 ## 版本
 
-- `app/build.gradle.kts` 的 `versionName = "0.2.0"`，`versionCode = 2`。
+- `app/build.gradle.kts` 的 `versionName = "0.3.0"`，`versionCode = 3`。
 - 发版时 `versionName` 与桌面端 `desktop/mygo.json` 保持一致，`versionCode` 每次递增。

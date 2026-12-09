@@ -11,28 +11,24 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"status-neko/internal/engine"
-	"status-neko/internal/model"
-	"status-neko/internal/store"
 )
 
 const (
 	// Client identifies this client in the request envelope.
 	Client = "status-neko-desktop"
 	// SchemaVersion is the request schema this client writes.
-	SchemaVersion = 1
+	SchemaVersion = 2
 
 	// ModeMerge merges the upload into the server's stored device data.
 	ModeMerge = "merge"
 	// ModeOverwrite replaces the server's stored payload for this device.
 	ModeOverwrite = "overwrite"
 
-	maxEvents   = 1000
 	httpTimeout = 30 * time.Second
 )
 
@@ -74,11 +70,9 @@ func (s Status) Text() string {
 	}
 }
 
-// Uploader periodically posts the current snapshot and newly closed
-// foreground intervals. Its methods are safe to call from any goroutine.
+// Uploader periodically posts the current snapshot and the per-app last-used
+// map. Its methods are safe to call from any goroutine.
 type Uploader struct {
-	statePath  string
-	store      *store.Store
 	engine     *engine.Engine
 	version    string
 	deviceName string
@@ -91,30 +85,18 @@ type Uploader struct {
 
 	mu     sync.Mutex
 	cfg    Config
-	cursor uint64
 	status Status
 	emit   func(Status)
 }
 
-// New prepares an uploader and restores its cursor. The first run starts at
-// the newest local event, so old history is not uploaded.
-func New(statePath string, st *store.Store, eng *engine.Engine, version string, cfg Config) (*Uploader, error) {
-	cursor, ok := loadCursor(statePath)
-	if !ok {
-		var err error
-		cursor, err = st.LastSeq()
-		if err != nil {
-			return nil, err
-		}
-	}
+// New prepares an uploader for the given engine.
+func New(eng *engine.Engine, version string, cfg Config) *Uploader {
 	host, err := os.Hostname()
 	if err != nil || host == "" {
 		host = "unknown"
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Uploader{
-		statePath:  statePath,
-		store:      st,
 		engine:     eng,
 		version:    version,
 		deviceName: host,
@@ -123,9 +105,8 @@ func New(statePath string, st *store.Store, eng *engine.Engine, version string, 
 		cancel:     cancel,
 		trigger:    make(chan string, 1),
 		cfg:        cfg,
-		cursor:     cursor,
 		status:     Status{Enabled: cfg.Enabled},
-	}, nil
+	}
 }
 
 // Start launches the periodic loop.
@@ -227,7 +208,6 @@ func (u *Uploader) interval() time.Duration {
 func (u *Uploader) uploadOnce(mode string) {
 	u.mu.Lock()
 	cfg := u.cfg
-	cursor := u.cursor
 	u.mu.Unlock()
 	if !cfg.Enabled {
 		return
@@ -240,20 +220,8 @@ func (u *Uploader) uploadOnce(mode string) {
 	u.setUploading(true)
 	defer u.setUploading(false)
 
-	var events []model.Event
-	var err error
-	if mode == ModeOverwrite {
-		events, err = u.store.After(0, 0)
-		events = capForeground(events, maxEvents)
-	} else {
-		events, err = u.store.After(cursor, maxEvents)
-	}
-	if err != nil {
-		u.fail("读取本地日志失败：" + err.Error())
-		return
-	}
 	now := time.Now()
-	body, err := json.Marshal(buildRequest(now, cfg, u.deviceName, u.version, platform(), mode, u.engine.State(), events))
+	body, err := json.Marshal(buildRequest(now, cfg, u.deviceName, u.version, platform(), mode, u.engine.State(), u.engine.Usage()))
 	if err != nil {
 		u.fail("构造请求失败：" + err.Error())
 		return
@@ -265,46 +233,11 @@ func (u *Uploader) uploadOnce(mode string) {
 		}
 	}
 
-	last := cursor
-	for _, ev := range events {
-		if ev.Seq > last {
-			last = ev.Seq
-		}
-	}
-	if err := u.saveCursor(last); err != nil {
-		u.fail("保存上传进度失败：" + err.Error())
-		return
-	}
 	u.mu.Lock()
-	u.cursor = last
 	u.status.LastSuccess = now
 	u.status.LastError = ""
 	u.mu.Unlock()
 	u.publish()
-}
-
-// capForeground keeps the newest max foreground intervals and every other
-// event; buildRequest then selects only the foreground ones.
-func capForeground(events []model.Event, max int) []model.Event {
-	count := 0
-	for _, ev := range events {
-		if ev.Kind == model.KindForeground && ev.Foreground != nil {
-			count++
-		}
-	}
-	drop := count - max
-	if drop <= 0 {
-		return events
-	}
-	out := make([]model.Event, 0, len(events))
-	for _, ev := range events {
-		if ev.Kind == model.KindForeground && ev.Foreground != nil && drop > 0 {
-			drop--
-			continue
-		}
-		out = append(out, ev)
-	}
-	return out
 }
 
 func (u *Uploader) post(endpoint Endpoint, body []byte) error {
@@ -389,50 +322,4 @@ func (u *Uploader) publish() {
 	if fn != nil {
 		fn(st)
 	}
-}
-
-type cursorState struct {
-	LastSeq uint64 `json:"lastSeq"`
-}
-
-func loadCursor(path string) (uint64, bool) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return 0, false
-	}
-	var st cursorState
-	if err := json.Unmarshal(data, &st); err != nil {
-		return 0, false
-	}
-	return st.LastSeq, true
-}
-
-func (u *Uploader) saveCursor(seq uint64) error {
-	data, err := json.Marshal(cursorState{LastSeq: seq})
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	dir := filepath.Dir(u.statePath)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".upload-*.json")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	defer os.Remove(name)
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(name, u.statePath)
 }

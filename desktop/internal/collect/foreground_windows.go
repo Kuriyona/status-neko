@@ -24,6 +24,7 @@ var (
 
 type fgSession struct {
 	app   string
+	path  string
 	pid   uint32
 	title string
 	start time.Time
@@ -36,6 +37,10 @@ type fgSession struct {
 type ForegroundCollector struct {
 	mu  sync.Mutex
 	cur *fgSession
+
+	// OnUsage reports a finished session, including ones too short to be
+	// kept as journal events. It runs with the collector locked.
+	OnUsage func(app, path string, at time.Time)
 }
 
 // NewForegroundCollector returns a collector with no open session.
@@ -43,13 +48,13 @@ func NewForegroundCollector() *ForegroundCollector { return &ForegroundCollector
 
 // Poll refreshes the current session and closes the previous one on a switch.
 func (c *ForegroundCollector) Poll(now time.Time) []model.Event {
-	app, pid, title := foregroundWindow()
+	app, exePath, pid, title := foregroundWindow()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	if c.cur == nil {
 		if app != "" {
-			c.cur = &fgSession{app: app, pid: pid, title: title, start: now}
+			c.cur = &fgSession{app: app, path: exePath, pid: pid, title: title, start: now}
 		}
 		return nil
 	}
@@ -61,7 +66,7 @@ func (c *ForegroundCollector) Poll(now time.Time) []model.Event {
 	}
 	events := c.closeLocked(now)
 	if app != "" {
-		c.cur = &fgSession{app: app, pid: pid, title: title, start: now}
+		c.cur = &fgSession{app: app, path: exePath, pid: pid, title: title, start: now}
 	}
 	return events
 }
@@ -106,6 +111,9 @@ func (c *ForegroundCollector) closeLocked(end time.Time) []model.Event {
 	if s == nil {
 		return nil
 	}
+	if s.app != "" && c.OnUsage != nil {
+		c.OnUsage(s.app, s.path, end)
+	}
 	duration := end.Sub(s.start)
 	if duration < minForegroundSegment {
 		return nil
@@ -124,35 +132,39 @@ func (c *ForegroundCollector) closeLocked(end time.Time) []model.Event {
 	}}
 }
 
-func foregroundWindow() (app string, pid uint32, title string) {
+func foregroundWindow() (app, path string, pid uint32, title string) {
 	hwnd := windows.GetForegroundWindow()
 	if hwnd == 0 {
-		return "", 0, ""
+		return "", "", 0, ""
 	}
 	title = windowTitle(hwnd)
 	if _, err := windows.GetWindowThreadProcessId(hwnd, &pid); err != nil || pid == 0 {
-		return exeName(hwnd, 0), 0, title
+		app, path = exeName(hwnd, 0)
+		return app, path, 0, title
 	}
-	return exeName(hwnd, pid), pid, title
+	app, path = exeName(hwnd, pid)
+	return app, path, pid, title
 }
 
-func exeName(hwnd windows.HWND, pid uint32) string {
+// exeName returns the process's executable base name and full path.
+func exeName(hwnd windows.HWND, pid uint32) (app, path string) {
 	if pid == 0 {
 		if _, err := windows.GetWindowThreadProcessId(hwnd, &pid); err != nil || pid == 0 {
-			return ""
+			return "", ""
 		}
 	}
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	defer windows.CloseHandle(h)
 	buf := make([]uint16, windows.MAX_PATH)
 	size := uint32(len(buf))
 	if err := windows.QueryFullProcessImageName(h, 0, &buf[0], &size); err != nil || size == 0 {
-		return ""
+		return "", ""
 	}
-	return filepath.Base(syscall.UTF16ToString(buf[:size]))
+	path = syscall.UTF16ToString(buf[:size])
+	return filepath.Base(path), path
 }
 
 func windowTitle(hwnd windows.HWND) string {

@@ -17,6 +17,7 @@ import (
 	"status-neko/internal/engine"
 	"status-neko/internal/store"
 	"status-neko/internal/upload"
+	"status-neko/internal/usage"
 )
 
 //go:embed resources/tray.png
@@ -55,11 +56,12 @@ func main() {
 	if err != nil {
 		log.Fatalf("status-neko: open journal %s: %v", dbPath, err)
 	}
-	eng := engine.New(cfgPath, cfg, db)
-	up, err := upload.New(filepath.Join(dataDir, "upload-state.json"), db, eng, appVersion(), uploadConfig(cfg))
+	usageStore, err := usage.Load(filepath.Join(dataDir, "app-usage.json"))
 	if err != nil {
-		log.Fatalf("status-neko: open upload state: %v", err)
+		log.Printf("status-neko: app usage: %v; starting empty", err)
 	}
+	eng := engine.New(cfgPath, cfg, db, usageStore)
+	up := upload.New(eng, appVersion(), uploadConfig(cfg))
 
 	var (
 		win         *mygo.Window
@@ -240,7 +242,7 @@ func appVersion() string {
 	if v := mygo.App.Version(); v != "" {
 		return v
 	}
-	return "0.2.0"
+	return "0.3.0"
 }
 
 // uploadConfig maps the app settings onto the uploader's subset.

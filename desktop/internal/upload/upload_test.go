@@ -11,37 +11,39 @@ import (
 
 	"status-neko/internal/engine"
 	"status-neko/internal/model"
+	"status-neko/internal/usage"
 )
 
 func TestBuildRequest(t *testing.T) {
 	now := time.Date(2026, 12, 10, 21, 30, 0, 0, time.FixedZone("CST", 8*3600))
-	start := now.Add(-2 * time.Minute)
 	end := now.Add(-time.Minute)
 	st := engine.State{
 		Resource:   model.Resource{CPUPct: 12.5, MemUsedBytes: 1 << 30, MemTotalBytes: 8 << 30, MemPct: 12.5, GPUPct: 3},
 		ResourceAt: now.Add(-15 * time.Second),
 	}
-	events := []model.Event{
-		{Kind: model.KindResource, At: now},
-		{Kind: model.KindForeground, At: end, Foreground: &model.Foreground{
-			App: "Code.exe", Title: "status-neko", StartedAt: start, EndedAt: end,
-		}},
-		{Kind: model.KindMedia, At: now, Media: &model.Media{App: "ignored"}},
+	apps := map[string]usage.Entry{
+		"Code.exe": {
+			Path:       `C:\Users\Kuriy\AppData\Local\Programs\Microsoft VS Code\Code.exe`,
+			LastUsedAt: end,
+		},
+		"ApplicationFrameHost.exe": {
+			Path:       systemRoot() + `\System32\ApplicationFrameHost.exe`,
+			LastUsedAt: now,
+		},
 	}
 
-	req := buildRequest(now, Config{CustomName: "书房主机"}, "DESKTOP-7QK2", "0.2.0", "windows-laptop", ModeMerge, st, events)
+	req := buildRequest(now, Config{CustomName: "书房主机"}, "DESKTOP-7QK2", "0.2.0", "windows-laptop", ModeMerge, st, apps)
 	if req.Platform != "windows-laptop" || req.DeviceName != "DESKTOP-7QK2" {
 		t.Fatalf("envelope = %+v", req)
 	}
-	if req.CustomName != "书房主机" || req.Mode != "merge" || req.SchemaVersion != 1 {
+	if req.CustomName != "书房主机" || req.Mode != "merge" || req.SchemaVersion != 2 {
 		t.Fatalf("envelope = %+v", req)
 	}
-	if len(req.Payload.Foreground) != 1 {
-		t.Fatalf("foreground = %+v", req.Payload.Foreground)
+	if len(req.Payload.Apps) != 1 {
+		t.Fatalf("apps = %+v, want only the non-system app", req.Payload.Apps)
 	}
-	fg := req.Payload.Foreground[0]
-	if fg.App != "Code.exe" || fg.StartedAt != start.Format(time.RFC3339) || fg.EndedAt != end.Format(time.RFC3339) {
-		t.Fatalf("foreground = %+v", fg)
+	if got := req.Payload.Apps["Code.exe"]; got != end.Format(time.RFC3339) {
+		t.Fatalf("apps[Code.exe] = %q", got)
 	}
 	if req.Payload.Media != nil {
 		t.Fatalf("media = %+v, want nil", req.Payload.Media)
@@ -77,11 +79,36 @@ func TestBuildRequestOverwrite(t *testing.T) {
 	if req.Mode != ModeOverwrite {
 		t.Fatalf("mode = %q", req.Mode)
 	}
-	if req.Payload.Foreground == nil {
-		t.Fatal("foreground must be an empty array, not null")
+	if req.Payload.Apps == nil {
+		t.Fatal("apps must be an empty object, not null")
+	}
+	if len(req.Payload.Apps) != 0 {
+		t.Fatalf("apps = %+v", req.Payload.Apps)
 	}
 	if req.Payload.Media != nil || req.Payload.Resource == nil {
 		t.Fatalf("payload = %+v", req.Payload)
+	}
+}
+
+func TestIsSystemPath(t *testing.T) {
+	root := `C:\Windows`
+	cases := []struct {
+		path string
+		want bool
+	}{
+		{`C:\Windows\System32\svchost.exe`, true},
+		{`c:\windows\explorer.exe`, true},
+		{`\SystemRoot\System32\csrss.exe`, true},
+		{`\Device\HarddiskVolume2\Windows\System32\smss.exe`, true},
+		{`\\?\C:\Windows\System32\cmd.exe`, true},
+		{`C:\Program Files\App\app.exe`, false},
+		{`C:\WindowsApps\foo.exe`, false},
+		{``, false},
+	}
+	for _, c := range cases {
+		if got := isSystemPath(root, c.path); got != c.want {
+			t.Errorf("isSystemPath(%q) = %v, want %v", c.path, got, c.want)
+		}
 	}
 }
 

@@ -2,7 +2,7 @@
 
 Windows 桌面常驻的状态采集器：记录媒体播放、资源占用与前台应用使用情况，增量写入本地 bbolt 日志。管理面板与托盘菜单用 [MyGo](https://mygo.run) 的原生 UI 绘制，无 WebView、无前端构建。默认不发起网络请求；启用上传后只访问用户配置的地址。
 
-属于 [Status Neko](../README.md) monorepo 的桌面端，版本 **0.2.0**。
+属于 [Status Neko](../README.md) monorepo 的桌面端，版本 **0.3.0**。
 
 ## 功能
 
@@ -25,7 +25,7 @@ go tool mygo dev         # 开发运行（热重载）
 go tool mygo build       # 打包到 build/<os>-<arch>/
 ```
 
-配置与日志位于 `%AppData%\Status Neko\`：`config.json`（0600）、`journal.db` 与 `upload-state.json`（上传游标，0600）。配置保存采样间隔、保留天数、开机自启与上传设置（地址、token、间隔、自定义设备名）。
+配置与日志位于 `%AppData%\Status Neko\`：`config.json`（0600）、`journal.db` 与 `app-usage.json`（各应用最后使用时间与 exe 路径，0600，按保留天数清理）。配置保存采样间隔、保留天数、开机自启与上传设置（地址、token、间隔、自定义设备名）。上传只发送每个应用的最后使用时间（`%SystemRoot%` 下的系统应用不上传），本地日志仍保留完整的前台区间。
 
 ## TODO
 

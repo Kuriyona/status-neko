@@ -1,6 +1,6 @@
 {
   "name": "Status Neko",
   "identifier": "com.kuriyona.statusneko",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "out": "build"
 }
