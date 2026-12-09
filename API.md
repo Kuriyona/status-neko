@@ -32,9 +32,9 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "client": "status-neko-desktop",
-  "version": "0.2.0",
+  "version": "<客户端版本>",
   "platform": "windows-desktop",
   "deviceName": "DESKTOP-7QK2",
   "customName": "书房主机",
@@ -46,7 +46,7 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
 
 | 字段 | 必填 | 类型 | 说明 |
 | --- | --- | --- | --- |
-| `schemaVersion` | 是 | integer | 当前为 `1`；服务端拒绝高于自身支持的版本 |
+| `schemaVersion` | 是 | integer | 桌面端 `2`，Android `1`；服务端拒绝高于自身支持的版本 |
 | `client` | 是 | string | `status-neko-desktop` 或 `status-neko-android` |
 | `version` | 是 | string | 客户端版本，与发布版本一致 |
 | `platform` | 是 | string | 见上表 |
@@ -56,7 +56,7 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
 | `mode` | 否 | string | `merge`（默认）或 `overwrite` |
 | `payload` | 是 | object | 按 `platform` 定义的负载 |
 
-时间统一为 RFC 3339 带时区。数组按时间升序发送。
+时间统一为 RFC 3339 带时区。
 
 ## payload：Android
 
@@ -111,14 +111,10 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
     "gpuPct": 3.1,
     "at": "2026-12-10T21:29:45+08:00"
   },
-  "foreground": [
-    {
-      "app": "Code.exe",
-      "title": "API.md - status-neko",
-      "startedAt": "2026-12-10T21:20:11+08:00",
-      "endedAt": "2026-12-10T21:28:02+08:00"
-    }
-  ]
+  "apps": {
+    "Code.exe": "2026-12-10T21:28:02+08:00",
+    "Spotify.exe": "2026-12-10T21:29:45+08:00"
+  }
 }
 ```
 
@@ -133,11 +129,8 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
 | `resource.memTotalBytes` | integer | 总内存字节数 |
 | `resource.gpuPct` | number | `0..100`；无计数器时为 `0` |
 | `resource.at` | string | 采样时间 |
-| `foreground` | array | 已闭合的前台区间，按 `startedAt` 升序；不含进行中的区间 |
-| `foreground[].app` | string | 应用名 |
-| `foreground[].title` | string | 窗口标题，可能为空 |
-| `foreground[].startedAt` | string | 进入时间 |
-| `foreground[].endedAt` | string | 退出时间 |
+| `apps` | object | 应用名 → 最后使用时间；键为可执行文件名，系统应用不上传 |
+| `apps.*` | string | RFC 3339 带时区 |
 
 不包含 `memPct`，由服务端按 `memUsedBytes / memTotalBytes` 计算。
 
@@ -151,7 +144,7 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
 | --- | --- |
 | `battery` / `network` | 以 `sentAt` 为时间戳，不早于已存时间才覆盖 |
 | `resource` / `media` | 以各自 `at` 为时间戳，不早于已存时间才覆盖；`media: null` 表示当前无会话 |
-| `foreground` | 以 `(app, startedAt)` 为键去重追加；同键保留较大的 `endedAt` |
+| `apps` | 以应用名为键 upsert，新时间不早于已存时间才覆盖 |
 | `screenUsage` | 以 `date` 为键 upsert，同一天覆盖旧值 |
 | 设备元信息 | `version`、`deviceName`、`customName` 直接覆盖 |
 | `lastSeenAt` | 取 `max(旧值, sentAt)` |
@@ -164,7 +157,7 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
 先清空该设备（`platform` + `deviceName`）的 `payload`，再写入本次 `payload`，设备元信息照常更新。
 
 - 只由用户显式触发，客户端在操作前提示会清空服务端历史。
-- 桌面端发送本地保留窗口内的全部前台区间（最多 1000 条）与当前媒体 / 资源状态。
+- 桌面端发送记录到的全部非系统应用及其最后使用时间，以及当前媒体 / 资源状态。
 - Android 发送完整的电量、网络与 7 天屏幕时间。
 - 不作为失败重试路径。
 
@@ -180,7 +173,7 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
   "deviceName": "DESKTOP-7QK2",
   "receivedAt": "2026-12-10T21:30:01+08:00",
   "applied": {
-    "foreground": 2,
+    "apps": 3,
     "screenUsage": 0
   }
 }
@@ -221,11 +214,11 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
 ## 限制与校验
 
 - 请求体上限 256 KiB。
-- `foreground` 最多 1000 项；`screenUsage` 最多 7 项。
+- `screenUsage` 最多 7 项；`apps` 只包含非系统应用（`%SystemRoot%` 下的可执行文件不上传）。
 - 字符串字段最长 512 字符，服务端可选择拒绝超长值。
-- `sentAt`、`at`、`startedAt`、`endedAt` 必须带时区；允许客户端时钟偏差 ±24 小时。
+- `sentAt`、`at` 以及 `apps` 的时间值必须带时区；允许客户端时钟偏差 ±24 小时。
 - `screenOnSec >= 0`；`battery.percent` 为 `null` 或 `0..100`。
-- 服务端应按设备键保存；前台区间与屏幕使用保留 7 天，标量只保留最新值。
+- 服务端应按设备键保存；屏幕使用保留 7 天，标量只保留最新值。
 - 未知字段应被忽略，便于客户端先行升级。
 
 ## 客户端行为
@@ -235,8 +228,9 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
 - 默认关闭上传；可保存多个上传端点（地址 + token），分别启用后同一份数据会发送到所有启用的端点。自定义设备名与上传间隔为全局设置。
 - 上传间隔默认 60 秒，可配置范围 10–3600 秒；与采样间隔解耦。
 - `platform` 由系统电池判断：有电池为 `windows-laptop`，否则 `windows-desktop`。
-- 以本地事件 `seq` 为游标，每次只发新闭合的前台区间；首次运行从当前序号开始，不补传历史。
-- 所有启用的端点都接受后才推进游标；任一端点失败则保留游标，下次重发（服务端按时间戳与键去重）。
+- 每次上传发送完整快照：当前媒体 / 资源状态，以及记录到的每个应用的最后使用时间；不做增量。
+- 只记录各应用较新的最后使用时间；`%SystemRoot%` 下的系统应用不上传。
+- 所有启用的端点都必须接受；任一端点失败即视为本次失败，下次重传（服务端按时间戳与键去重，重传幂等）。
 - 面板提供「立即上传」（`merge`）与「覆盖上传」（`overwrite`）。
 
 ### Android
@@ -249,6 +243,6 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
 
 ## 版本与兼容
 
-- `schemaVersion` 独立于客户端版本。新增可选字段不升级版本；破坏性变更升为 `2`。
-- 当前客户端版本 `0.2.0`，`schemaVersion` 为 `1`。
+- `schemaVersion` 独立于客户端版本。新增可选字段不升级版本；破坏性变更才升级。
+- 桌面端当前为 `2`（载荷用 `apps`），Android 为 `1`。
 - 发布新的 `schemaVersion` 前，服务端应先兼容旧客户端；新客户端不得依赖旧服务端理解新增的可选字段。

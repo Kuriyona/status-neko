@@ -29,6 +29,11 @@
 - `desktop/mygo.json` 的 `version`
 - `android/app/build.gradle.kts` 的 `versionName`
 
+## 文档
+
+- 改动上传协议（字段、`schemaVersion`、鉴权、错误码、合并 / 覆盖规则）时，同步更新 `API.md`。
+- `API.md` 不写死客户端版本号。
+
 ## 结构约束
 
 - 两端代码不共享构建系统；不要在仓库根目录放置 Go 或 Gradle 构建脚本。
