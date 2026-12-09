@@ -64,6 +64,56 @@ func TestPanelShowsStateAndRunsActions(t *testing.T) {
 	}
 }
 
+func TestPanelFooterTracksEdits(t *testing.T) {
+	p := newPanel()
+	p.load(config.Config{SampleIntervalSec: 15, UploadIntervalSec: 60}, engine.State{})
+	var saved, overwrote int
+	p.onSave = func() {
+		saved++
+		p.markClean()
+	}
+	p.onOverwrite = func() { overwrote++ }
+
+	tt := ui.NewTester(p.view, 520, 1400)
+	if tt.HasText("有未保存的更改") {
+		t.Fatalf("loaded settings reported as unsaved in %q", tt.Texts())
+	}
+
+	p.editors[0].url.Set("http://127.0.0.1:8080/status/v1")
+	tt.Frame()
+	if !tt.HasText("有未保存的更改") {
+		t.Fatalf("edited settings not reported as unsaved in %q", tt.Texts())
+	}
+
+	if err := tt.Click("保存设置"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if saved != 1 {
+		t.Errorf("save ran %d times, want 1", saved)
+	}
+	if tt.HasText("有未保存的更改") {
+		t.Fatalf("saved settings still reported as unsaved in %q", tt.Texts())
+	}
+
+	if err := tt.Click("覆盖上传"); err != nil {
+		t.Fatal(err)
+	}
+	if overwrote != 0 {
+		t.Fatalf("overwrite ran without confirmation")
+	}
+	tt.Frame()
+	if !tt.HasText("覆盖上传？") {
+		t.Fatalf("missing overwrite confirmation in %q", tt.Texts())
+	}
+	if err := tt.Click("确认覆盖"); err != nil {
+		t.Fatal(err)
+	}
+	if overwrote != 1 {
+		t.Errorf("overwrite ran %d times, want 1", overwrote)
+	}
+}
+
 func TestFormatting(t *testing.T) {
 	if got := formatBytes(1536); got != "1.5 KB" {
 		t.Errorf("formatBytes(1536) = %q", got)

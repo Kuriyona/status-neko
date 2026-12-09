@@ -58,8 +58,28 @@ public final class Uploader {
     }
 
     public static Result upload(Context context, String mode) {
-        String url = UploadConfig.url(context).trim();
-        String token = UploadConfig.token(context).trim();
+        List<UploadConfig.Endpoint> endpoints = UploadConfig.enabledEndpoints(context);
+        if (endpoints.isEmpty()) {
+            return Result.failure("未启用任何上传端点", false);
+        }
+        byte[] body;
+        try {
+            body = buildBody(context, mode).toString().getBytes(StandardCharsets.UTF_8);
+        } catch (JSONException e) {
+            return Result.failure("构造请求失败：" + e.getMessage(), false);
+        }
+        for (UploadConfig.Endpoint endpoint : endpoints) {
+            Result result = post(context, endpoint, body);
+            if (!result.ok) {
+                return result;
+            }
+        }
+        return Result.success();
+    }
+
+    private static Result post(Context context, UploadConfig.Endpoint endpoint, byte[] body) {
+        String url = endpoint.url.trim();
+        String token = endpoint.token.trim();
         if (url.isEmpty()) {
             return Result.failure("未配置上传地址", false);
         }
@@ -72,7 +92,6 @@ public final class Uploader {
 
         HttpURLConnection connection = null;
         try {
-            byte[] body = buildBody(context, mode).toString().getBytes(StandardCharsets.UTF_8);
             connection = (HttpURLConnection) new URL(url).openConnection();
             connection.setRequestMethod("POST");
             connection.setConnectTimeout(10000);
@@ -99,8 +118,6 @@ public final class Uploader {
             return Result.failure(errorMessage(code, response), retryable);
         } catch (IOException e) {
             return Result.failure("网络请求失败：" + describe(e), true);
-        } catch (JSONException e) {
-            return Result.failure("构造请求失败：" + e.getMessage(), false);
         } finally {
             if (connection != null) {
                 connection.disconnect();

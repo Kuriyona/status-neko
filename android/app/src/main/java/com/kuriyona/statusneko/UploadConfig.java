@@ -3,18 +3,44 @@ package com.kuriyona.statusneko;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+
 /** Persists upload settings and the last result. */
 public final class UploadConfig {
 
     private static final String PREFS = "upload";
     private static final String KEY_ENABLED = "enabled";
-    private static final String KEY_URL = "url";
-    private static final String KEY_TOKEN = "token";
+    private static final String KEY_ENDPOINTS = "endpoints";
     private static final String KEY_CUSTOM_NAME = "customName";
     private static final String KEY_LAST_SUCCESS = "lastSuccessAt";
     private static final String KEY_LAST_ERROR = "lastError";
+    // Written by earlier versions; read once and migrated on the next save.
+    private static final String KEY_LEGACY_URL = "url";
+    private static final String KEY_LEGACY_TOKEN = "token";
 
     private UploadConfig() {
+    }
+
+    /** One upload destination, its token and whether uploads go to it. */
+    public static final class Endpoint {
+        public String url;
+        public String token;
+        public boolean enabled;
+
+        public Endpoint() {
+            this("", "", true);
+        }
+
+        public Endpoint(String url, String token, boolean enabled) {
+            this.url = url == null ? "" : url;
+            this.token = token == null ? "" : token;
+            this.enabled = enabled;
+        }
     }
 
     private static SharedPreferences prefs(Context context) {
@@ -26,12 +52,48 @@ public final class UploadConfig {
         return prefs(context).getBoolean(KEY_ENABLED, false);
     }
 
-    public static String url(Context context) {
-        return prefs(context).getString(KEY_URL, "");
+    /** Returns the saved endpoints, migrating the old single address. */
+    public static List<Endpoint> endpoints(Context context) {
+        SharedPreferences prefs = prefs(context);
+        List<Endpoint> list = new ArrayList<>();
+        String raw = prefs.getString(KEY_ENDPOINTS, "");
+        if (raw != null && !raw.isEmpty()) {
+            try {
+                JSONArray array = new JSONArray(raw);
+                for (int i = 0; i < array.length(); i++) {
+                    JSONObject item = array.optJSONObject(i);
+                    if (item != null) {
+                        list.add(new Endpoint(item.optString("url", ""),
+                                item.optString("token", ""),
+                                item.optBoolean("enabled", true)));
+                    }
+                }
+            } catch (JSONException ignored) {
+                // 损坏的列表按未配置处理
+            }
+        }
+        if (list.isEmpty()) {
+            String url = prefs.getString(KEY_LEGACY_URL, "");
+            String token = prefs.getString(KEY_LEGACY_TOKEN, "");
+            if ((url != null && !url.isEmpty()) || (token != null && !token.isEmpty())) {
+                list.add(new Endpoint(url, token, true));
+            }
+        }
+        if (list.isEmpty()) {
+            list.add(new Endpoint());
+        }
+        return list;
     }
 
-    public static String token(Context context) {
-        return prefs(context).getString(KEY_TOKEN, "");
+    /** Returns the endpoints uploads are sent to. */
+    public static List<Endpoint> enabledEndpoints(Context context) {
+        List<Endpoint> out = new ArrayList<>();
+        for (Endpoint endpoint : endpoints(context)) {
+            if (endpoint.enabled && !endpoint.url.trim().isEmpty()) {
+                out.add(endpoint);
+            }
+        }
+        return out;
     }
 
     public static String customName(Context context) {
@@ -46,13 +108,26 @@ public final class UploadConfig {
         return prefs(context).getString(KEY_LAST_ERROR, "");
     }
 
-    public static void save(Context context, boolean enabled, String url,
-                            String token, String customName) {
+    public static void save(Context context, boolean enabled, List<Endpoint> endpoints,
+                            String customName) {
+        JSONArray array = new JSONArray();
+        for (Endpoint endpoint : endpoints) {
+            JSONObject item = new JSONObject();
+            try {
+                item.put("url", endpoint.url == null ? "" : endpoint.url.trim());
+                item.put("token", endpoint.token == null ? "" : endpoint.token.trim());
+                item.put("enabled", endpoint.enabled);
+            } catch (JSONException ignored) {
+                // put 只会在键为 null 时失败，这里不会发生
+            }
+            array.put(item);
+        }
         prefs(context).edit()
                 .putBoolean(KEY_ENABLED, enabled)
-                .putString(KEY_URL, url.trim())
-                .putString(KEY_TOKEN, token.trim())
-                .putString(KEY_CUSTOM_NAME, customName.trim())
+                .putString(KEY_ENDPOINTS, array.toString())
+                .putString(KEY_CUSTOM_NAME, customName == null ? "" : customName.trim())
+                .remove(KEY_LEGACY_URL)
+                .remove(KEY_LEGACY_TOKEN)
                 .apply();
     }
 

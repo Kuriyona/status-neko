@@ -3,11 +3,13 @@ package com.kuriyona.statusneko;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -17,11 +19,14 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.color.MaterialColors;
 import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.progressindicator.LinearProgressIndicator;
+import com.google.android.material.textfield.TextInputEditText;
+import com.google.android.material.textfield.TextInputLayout;
 
 import java.text.SimpleDateFormat;
 import java.util.Calendar;
@@ -40,10 +45,10 @@ public class MainActivity extends Activity {
     private LinearLayout historyRows;
     private TextView historyEmpty;
     private MaterialSwitch uploadToggle;
-    private EditText uploadUrl;
-    private EditText uploadToken;
+    private LinearLayout endpointList;
     private EditText uploadName;
     private TextView uploadStatus;
+    private List<UploadConfig.Endpoint> endpoints;
     private final SimpleDateFormat timeFormat =
             new SimpleDateFormat("HH:mm:ss", Locale.getDefault());
 
@@ -181,79 +186,259 @@ public class MainActivity extends Activity {
         LinearLayout content = newCard(root);
         sectionTitle(content, "上传", "默认关闭；启用后每 15 分钟上传一次");
 
+        endpoints = UploadConfig.endpoints(this);
+
         uploadToggle = new MaterialSwitch(this);
         uploadToggle.setText("启用上传");
         uploadToggle.setChecked(UploadConfig.isEnabled(this));
         content.addView(uploadToggle);
 
-        uploadUrl = addInput(content, "上传地址",
-                UploadConfig.url(this),
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        uploadToken = addInput(content, "X-Auth-Token",
-                UploadConfig.token(this),
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        uploadStatus = styled("", com.google.android.material.R.style.TextAppearance_Material3_BodySmall);
+        uploadStatus.setTextColor(color(com.google.android.material.R.attr.colorOnSurfaceVariant));
+        uploadStatus.setPadding(dp(12), 0, 0, 0);
+        content.addView(uploadStatus);
+
+        TextView endpointHint = styled("上传端点",
+                com.google.android.material.R.style.TextAppearance_Material3_BodySmall);
+        endpointHint.setTextColor(
+                color(com.google.android.material.R.attr.colorOnSurfaceVariant));
+        endpointHint.setPadding(0, dp(16), 0, dp(2));
+        content.addView(endpointHint);
+
+        endpointList = new LinearLayout(this);
+        endpointList.setOrientation(LinearLayout.VERTICAL);
+        content.addView(endpointList);
+        renderEndpointRows();
+
+        MaterialButton addEndpoint = textButton("＋ 新增端点");
+        addEndpoint.setOnClickListener(v -> addEndpoint());
+        LinearLayout.LayoutParams addParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        addParams.topMargin = dp(4);
+        content.addView(addEndpoint, addParams);
+
         uploadName = addInput(content, "自定义设备名（可选）",
                 UploadConfig.customName(this),
                 InputType.TYPE_CLASS_TEXT);
 
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.END);
         MaterialButton save = new MaterialButton(this);
         save.setText("保存上传设置");
         save.setOnClickListener(v -> saveUploadSettings());
-        MaterialButton upload = new MaterialButton(this, null,
-                com.google.android.material.R.attr.materialButtonOutlinedStyle);
-        upload.setText("立即上传");
-        upload.setOnClickListener(v -> uploadNow());
         LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        saveParams.topMargin = dp(16);
+        content.addView(save, saveParams);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        MaterialButton upload = textButton("立即上传");
+        upload.setOnClickListener(v -> uploadNow());
+        LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        saveParams.rightMargin = dp(8);
-        row.addView(save, saveParams);
-        row.addView(upload);
-        content.addView(row);
-
-        LinearLayout overwriteRow = new LinearLayout(this);
-        overwriteRow.setGravity(Gravity.END);
-        MaterialButton overwrite = new MaterialButton(this, null,
-                com.google.android.material.R.attr.materialButtonOutlinedStyle);
-        overwrite.setText("覆盖上传");
+        actionParams.rightMargin = dp(8);
+        actions.addView(upload, actionParams);
+        MaterialButton overwrite = textButton("覆盖上传");
         overwrite.setOnClickListener(v -> overwriteNow());
-        overwriteRow.addView(overwrite);
-        content.addView(overwriteRow);
+        actions.addView(overwrite);
+        content.addView(actions);
 
-        uploadStatus = styled("", com.google.android.material.R.style.TextAppearance_Material3_BodySmall);
-        uploadStatus.setTextColor(color(com.google.android.material.R.attr.colorOnSurfaceVariant));
-        uploadStatus.setPadding(0, dp(8), 0, 0);
-        content.addView(uploadStatus);
         updateUploadStatus();
     }
 
-    private EditText addInput(LinearLayout parent, String hint, String value, int inputType) {
-        EditText input = new EditText(this);
-        input.setHint(hint);
+    /** Outlined box input; the hint floats above the text instead of stacking. */
+    private EditText addInput(LinearLayout parent, String label, String value, int inputType) {
+        TextInputLayout box = new TextInputLayout(this);
+        box.setHint(label);
+        box.setBoxBackgroundMode(TextInputLayout.BOX_BACKGROUND_OUTLINE);
+        if ((inputType & InputType.TYPE_TEXT_VARIATION_PASSWORD)
+                == InputType.TYPE_TEXT_VARIATION_PASSWORD) {
+            box.setEndIconMode(TextInputLayout.END_ICON_PASSWORD_TOGGLE);
+        }
+        EditText input = new TextInputEditText(box.getContext());
         input.setText(value);
         input.setInputType(inputType);
         input.setSingleLine(true);
-        input.setPadding(0, dp(4), 0, dp(4));
-        parent.addView(input);
+        box.addView(input);
+        parent.addView(box, topSpacing());
         return input;
     }
 
+    private LinearLayout.LayoutParams topSpacing() {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(12);
+        return params;
+    }
+
+    private MaterialButton outlinedButton(String text) {
+        MaterialButton button = new MaterialButton(this, null,
+                com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        button.setText(text);
+        return button;
+    }
+
+    private MaterialButton textButton(String text) {
+        MaterialButton button = new MaterialButton(this, null,
+                android.R.attr.borderlessButtonStyle);
+        button.setText(text);
+        return button;
+    }
+
+    private void renderEndpointRows() {
+        endpointList.removeAllViews();
+        for (int i = 0; i < endpoints.size(); i++) {
+            addEndpointRow(i);
+        }
+    }
+
+    private void addEndpointRow(final int index) {
+        final UploadConfig.Endpoint endpoint = endpoints.get(index);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(4), 0, dp(4));
+
+        MaterialSwitch enabled = new MaterialSwitch(this);
+        enabled.setChecked(endpoint.enabled);
+        enabled.setContentDescription("启用端点 " + (index + 1));
+        enabled.setOnCheckedChangeListener((buttonView, checked) -> {
+            endpoint.enabled = checked;
+            summaryRow(index).setAlpha(checked ? 1f : 0.6f);
+        });
+        row.addView(enabled);
+
+        TextView summary = styled(endpointSummary(endpoint),
+                com.google.android.material.R.style.TextAppearance_Material3_BodyMedium);
+        summary.setMaxLines(1);
+        summary.setEllipsize(TextUtils.TruncateAt.END);
+        summary.setPadding(dp(10), 0, dp(8), 0);
+        summary.setAlpha(endpoint.enabled ? 1f : 0.6f);
+        row.addView(summary, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        MaterialButton edit = textButton("编辑");
+        edit.setOnClickListener(v -> editEndpoint(index));
+        row.addView(edit);
+
+        endpointList.addView(row);
+        if (index < endpoints.size() - 1) {
+            View divider = new View(this);
+            divider.setBackgroundColor(
+                    color(com.google.android.material.R.attr.colorOutlineVariant));
+            endpointList.addView(divider, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        }
+    }
+
+    private TextView summaryRow(int index) {
+        return (TextView) ((LinearLayout) endpointList.getChildAt(index * 2)).getChildAt(1);
+    }
+
+    private String endpointSummary(UploadConfig.Endpoint endpoint) {
+        String url = endpoint.url.trim();
+        if (url.isEmpty()) {
+            return "未设置地址";
+        }
+        String host = Uri.parse(url).getHost();
+        return host == null || host.isEmpty() ? url : host;
+    }
+
+    /** Edits one endpoint in a bottom sheet; edits apply on 完成. */
+    private void editEndpoint(final int index) {
+        final UploadConfig.Endpoint endpoint = endpoints.get(index);
+        BottomSheetDialog sheet = new BottomSheetDialog(this);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(20);
+        body.setPadding(pad, dp(16), pad, dp(24));
+
+        TextView title = styled("端点 " + (index + 1),
+                com.google.android.material.R.style.TextAppearance_Material3_TitleMedium);
+        body.addView(title);
+        TextView hint = styled("启用状态在主页面切换",
+                com.google.android.material.R.style.TextAppearance_Material3_BodySmall);
+        hint.setTextColor(color(com.google.android.material.R.attr.colorOnSurfaceVariant));
+        hint.setPadding(0, dp(2), 0, dp(4));
+        body.addView(hint);
+
+        EditText url = addInput(body, "上传地址", endpoint.url,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        EditText token = addInput(body, "X-Auth-Token", endpoint.token,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        MaterialButton delete = outlinedButton("删除端点");
+        delete.setOnClickListener(v -> {
+            removeEndpoint(index);
+            sheet.dismiss();
+        });
+        actions.addView(delete);
+        actions.addView(new View(this), new LinearLayout.LayoutParams(0, dp(1), 1f));
+        MaterialButton done = new MaterialButton(this);
+        done.setText("完成");
+        done.setOnClickListener(v -> {
+            endpoint.url = url.getText().toString().trim();
+            endpoint.token = token.getText().toString().trim();
+            renderEndpointRows();
+            sheet.dismiss();
+        });
+        actions.addView(done);
+        LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        actionParams.topMargin = dp(16);
+        body.addView(actions, actionParams);
+
+        sheet.setContentView(body);
+        sheet.show();
+        url.requestFocus();
+    }
+
+    private void addEndpoint() {
+        endpoints.add(new UploadConfig.Endpoint());
+        renderEndpointRows();
+        editEndpoint(endpoints.size() - 1);
+    }
+
+    private void removeEndpoint(int index) {
+        if (index < 0 || index >= endpoints.size()) {
+            return;
+        }
+        if (endpoints.size() <= 1) {
+            endpoints.set(0, new UploadConfig.Endpoint());
+            toast("端点已清空");
+        } else {
+            endpoints.remove(index);
+            toast("端点已删除");
+        }
+        renderEndpointRows();
+    }
+
     private boolean saveUploadSettings() {
-        String url = uploadUrl.getText().toString().trim();
         boolean enabled = uploadToggle.isChecked();
         if (enabled) {
-            if (url.isEmpty()) {
-                toast("请填写上传地址");
-                return false;
+            boolean any = false;
+            for (UploadConfig.Endpoint endpoint : endpoints) {
+                if (!endpoint.enabled) {
+                    continue;
+                }
+                if (endpoint.url.isEmpty()) {
+                    toast("已启用的端点需要填写上传地址");
+                    return false;
+                }
+                if (!endpoint.url.startsWith("http://")
+                        && !endpoint.url.startsWith("https://")) {
+                    toast("上传地址需以 http:// 或 https:// 开头");
+                    return false;
+                }
+                any = true;
             }
-            if (!url.startsWith("http://") && !url.startsWith("https://")) {
-                toast("上传地址需以 http:// 或 https:// 开头");
+            if (!any) {
+                toast("请至少启用一个上传端点");
                 return false;
             }
         }
-        UploadConfig.save(this, enabled, url,
-                uploadToken.getText().toString(), uploadName.getText().toString());
+        UploadConfig.save(this, enabled, endpoints, uploadName.getText().toString());
         Scheduler.setUploadEnabled(this, enabled);
         updateUploadStatus();
         return true;
@@ -367,7 +552,7 @@ public class MainActivity extends Activity {
 
     private void sectionTitle(LinearLayout content, String title, String subtitle) {
         TextView titleView = styled(title,
-                com.google.android.material.R.style.TextAppearance_Material3_TitleMedium);
+                com.google.android.material.R.style.TextAppearance_Material3_TitleLarge);
         content.addView(titleView);
         if (subtitle != null) {
             TextView subtitleView = styled(subtitle,

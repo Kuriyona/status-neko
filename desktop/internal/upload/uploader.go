@@ -36,11 +36,16 @@ const (
 	httpTimeout = 30 * time.Second
 )
 
+// Endpoint is one upload destination.
+type Endpoint struct {
+	URL   string
+	Token string
+}
+
 // Config is the upload subset of the app settings.
 type Config struct {
 	Enabled     bool
-	URL         string
-	Token       string
+	Endpoints   []Endpoint
 	IntervalSec int
 	CustomName  string
 }
@@ -227,6 +232,10 @@ func (u *Uploader) uploadOnce(mode string) {
 	if !cfg.Enabled {
 		return
 	}
+	if len(cfg.Endpoints) == 0 {
+		u.fail("未启用任何上传端点")
+		return
+	}
 
 	u.setUploading(true)
 	defer u.setUploading(false)
@@ -249,9 +258,11 @@ func (u *Uploader) uploadOnce(mode string) {
 		u.fail("构造请求失败：" + err.Error())
 		return
 	}
-	if err := u.post(cfg, body); err != nil {
-		u.fail(err.Error())
-		return
+	for _, endpoint := range cfg.Endpoints {
+		if err := u.post(endpoint, body); err != nil {
+			u.fail(err.Error())
+			return
+		}
 	}
 
 	last := cursor
@@ -296,26 +307,26 @@ func capForeground(events []model.Event, max int) []model.Event {
 	return out
 }
 
-func (u *Uploader) post(cfg Config, body []byte) error {
-	if strings.TrimSpace(cfg.URL) == "" {
+func (u *Uploader) post(endpoint Endpoint, body []byte) error {
+	if strings.TrimSpace(endpoint.URL) == "" {
 		return errors.New("未配置上传地址")
 	}
-	if err := validateURL(cfg.URL); err != nil {
+	if err := validateURL(endpoint.URL); err != nil {
 		return err
 	}
-	if cfg.Token == "" {
+	if endpoint.Token == "" {
 		return errors.New("未配置 X-Auth-Token")
 	}
 
 	ctx, cancel := context.WithTimeout(u.ctx, httpTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.URL, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.URL, bytes.NewReader(body))
 	if err != nil {
 		return errors.New("上传地址无效")
 	}
 	req.Header.Set("Content-Type", "application/json; charset=utf-8")
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("X-Auth-Token", cfg.Token)
+	req.Header.Set("X-Auth-Token", endpoint.Token)
 	req.Header.Set("User-Agent", Client+"/"+u.version)
 
 	resp, err := u.client.Do(req)

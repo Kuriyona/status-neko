@@ -116,7 +116,7 @@ func TestPostSendsContract(t *testing.T) {
 	defer server.Close()
 
 	u := &Uploader{client: server.Client(), version: "0.2.0", ctx: context.Background()}
-	if err := u.post(Config{URL: server.URL, Token: "secret"}, []byte(`{"mode":"merge"}`)); err != nil {
+	if err := u.post(Endpoint{URL: server.URL, Token: "secret"}, []byte(`{"mode":"merge"}`)); err != nil {
 		t.Fatal(err)
 	}
 	if token != "secret" {
@@ -138,7 +138,7 @@ func TestPostReportsAPIError(t *testing.T) {
 	defer server.Close()
 
 	u := &Uploader{client: server.Client(), version: "0.2.0", ctx: context.Background()}
-	err := u.post(Config{URL: server.URL, Token: "secret"}, []byte(`{}`))
+	err := u.post(Endpoint{URL: server.URL, Token: "secret"}, []byte(`{}`))
 	if err == nil || err.Error() != "bad token" {
 		t.Fatalf("err = %v", err)
 	}

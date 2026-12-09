@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,7 +28,44 @@ var (
 	)
 	danger = s.TextColor(s.Palette.Danger)
 	levels = &ui.MeterLevels{Warning: 70, Critical: 90}
+
+	endpointBox = s.Of(
+		s.Width(s.Fill), s.Padding(10), s.Gap(6),
+		s.Background(s.Palette.Background), s.Radius(10),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+	)
+
+	footerBar = s.Of(
+		s.Width(s.Fill), s.Padding(12, 18), s.Gap(12),
+		s.Background(s.Palette.Surface),
+		s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border),
+	)
 )
+
+// endpointEditor is one editable upload endpoint.
+type endpointEditor struct {
+	enabled *ui.Signal[bool]
+	url     *ui.Signal[string]
+	token   *ui.Signal[string]
+}
+
+func newEndpointEditor(e config.Endpoint) *endpointEditor {
+	return &endpointEditor{
+		enabled: ui.NewSignal(e.Enabled),
+		url:     ui.NewSignal(e.URL),
+		token:   ui.NewSignal(e.Token),
+	}
+}
+
+// dirtyBaseline is what the editor signals held at the last save, so the
+// footer can tell unsaved edits from saved ones.
+type dirtyBaseline struct {
+	sample        string
+	uploadEnabled bool
+	name          string
+	interval      string
+	endpoints     []config.Endpoint
+}
 
 // panel holds the window's signals and the actions the buttons run. The
 // actions are set by main; leaving one nil makes its button do nothing, which
@@ -40,11 +78,18 @@ type panel struct {
 	notice    *ui.Signal[string]
 
 	uploadEnabled *ui.Signal[bool]
-	uploadURL     *ui.Signal[string]
-	uploadToken   *ui.Signal[string]
 	uploadName    *ui.Signal[string]
 	uploadSec     *ui.Signal[string]
 	uploadNote    *ui.Signal[string]
+
+	// editors holds the endpoint rows; endpointRev forces them to be rebuilt
+	// after adding, deleting or reloading them.
+	editors     []*endpointEditor
+	endpointRev *ui.Signal[int]
+
+	dirty     *ui.Signal[bool]
+	overwrite *ui.Signal[bool]
+	base      dirtyBaseline
 
 	onSave      func()
 	onToggle    func()
@@ -60,11 +105,12 @@ func newPanel() *panel {
 		login:         ui.NewSignal(false),
 		notice:        ui.NewSignal(""),
 		uploadEnabled: ui.NewSignal(false),
-		uploadURL:     ui.NewSignal(""),
-		uploadToken:   ui.NewSignal(""),
 		uploadName:    ui.NewSignal(""),
 		uploadSec:     ui.NewSignal("60"),
 		uploadNote:    ui.NewSignal("上传未启用"),
+		endpointRev:   ui.NewSignal(0),
+		dirty:         ui.NewSignal(false),
+		overwrite:     ui.NewSignal(false),
 	}
 }
 
@@ -74,17 +120,101 @@ func (p *panel) load(cfg config.Config, st engine.State) {
 	p.sampleSec.Set(strconv.Itoa(cfg.SampleIntervalSec))
 	p.login.Set(cfg.StartAtLogin)
 	p.uploadEnabled.Set(cfg.UploadEnabled)
-	p.uploadURL.Set(cfg.UploadURL)
-	p.uploadToken.Set(cfg.UploadToken)
+	p.editors = make([]*endpointEditor, 0, len(cfg.UploadEndpoints))
+	for _, e := range cfg.UploadEndpoints {
+		p.editors = append(p.editors, newEndpointEditor(e))
+	}
+	if len(p.editors) == 0 {
+		p.editors = append(p.editors, newEndpointEditor(config.Endpoint{Enabled: true}))
+	}
+	p.endpointRev.Set(p.endpointRev.Peek() + 1)
 	p.uploadName.Set(cfg.CustomDeviceName)
 	interval := cfg.UploadIntervalSec
 	if interval <= 0 {
 		interval = 60
 	}
 	p.uploadSec.Set(strconv.Itoa(interval))
+	p.markClean()
+}
+
+// markClean records the editor's current values as saved, so the footer can
+// tell whether anything still needs saving.
+func (p *panel) markClean() {
+	p.base = dirtyBaseline{
+		sample:        p.sampleSec.Peek(),
+		uploadEnabled: p.uploadEnabled.Peek(),
+		name:          p.uploadName.Peek(),
+		interval:      p.uploadSec.Peek(),
+		endpoints:     p.endpointValues(),
+	}
+	p.dirty.Set(false)
+}
+
+// endpointValues snapshots the endpoint editors.
+func (p *panel) endpointValues() []config.Endpoint {
+	out := make([]config.Endpoint, len(p.editors))
+	for i, ed := range p.editors {
+		out[i] = config.Endpoint{
+			URL:     ed.url.Peek(),
+			Token:   ed.token.Peek(),
+			Enabled: ed.enabled.Peek(),
+		}
+	}
+	return out
+}
+
+// endpointConfig returns the edited endpoints for saving.
+func (p *panel) endpointConfig() []config.Endpoint {
+	return p.endpointValues()
+}
+
+// addEndpoint appends an enabled endpoint.
+func (p *panel) addEndpoint() {
+	p.editors = append(p.editors, newEndpointEditor(config.Endpoint{Enabled: true}))
+	p.bumpEndpoints()
+}
+
+// removeEndpoint deletes the endpoint at i; deleting the last one clears it.
+func (p *panel) removeEndpoint(i int) {
+	if i < 0 || i >= len(p.editors) {
+		return
+	}
+	if len(p.editors) <= 1 {
+		p.editors[0] = newEndpointEditor(config.Endpoint{Enabled: true})
+	} else {
+		p.editors = append(p.editors[:i], p.editors[i+1:]...)
+	}
+	p.bumpEndpoints()
+}
+
+// bumpEndpoints rebuilds the endpoint rows and updates the dirty state.
+func (p *panel) bumpEndpoints() {
+	p.endpointRev.Set(p.endpointRev.Peek() + 1)
+	p.updateDirty()
+}
+
+func (p *panel) updateDirty() {
+	b := p.base
+	p.dirty.Set(
+		p.sampleSec.Peek() != b.sample ||
+			p.uploadEnabled.Peek() != b.uploadEnabled ||
+			p.uploadName.Peek() != b.name ||
+			p.uploadSec.Peek() != b.interval ||
+			!slices.Equal(p.endpointValues(), b.endpoints),
+	)
+}
+
+func (p *panel) watchEdits() {
+	for _, field := range []*ui.Signal[string]{
+		p.sampleSec, p.uploadName, p.uploadSec,
+	} {
+		ui.Watch(field.Get, func(string, string) { p.updateDirty() })
+	}
+	ui.Watch(p.uploadEnabled.Get, func(bool, bool) { p.updateDirty() })
 }
 
 func (p *panel) view() {
+	p.watchEdits()
 	ui.Column().Style(panelRoot).Children(func() {
 		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Style(panelPage).Children(func() {
@@ -95,6 +225,37 @@ func (p *panel) view() {
 				p.uploadCard()
 				p.settingsCard()
 			})
+		})
+		p.footer()
+		ui.AlertDialog(p.overwrite, "覆盖上传？", "服务端该设备的历史数据会被清空，只保留本次内容。",
+			ui.AlertButton{Label: "取消"},
+			ui.AlertButton{Label: "确认覆盖", Destructive: true, OnClick: func() {
+				if p.onOverwrite != nil {
+					p.onOverwrite()
+				}
+			}},
+		)
+	})
+}
+
+// footer keeps the one save action visible, outside the scrolling page.
+func (p *panel) footer() {
+	ui.Row().Style(footerBar, s.Align(s.Center)).Children(func() {
+		ui.Text(func() string {
+			parts := make([]string, 0, 2)
+			if note := p.notice.Get(); note != "" {
+				parts = append(parts, note)
+			}
+			if p.dirty.Get() {
+				parts = append(parts, "有未保存的更改")
+			}
+			return strings.Join(parts, " · ")
+		}).Style(small, s.MaxLines(2))
+		ui.Spacer()
+		ui.PrimaryButton("保存设置").OnClick(func() {
+			if p.onSave != nil {
+				p.onSave()
+			}
 		})
 	})
 }
@@ -217,14 +378,18 @@ func (p *panel) uploadCard() {
 			ui.Text(func() string { return p.uploadNote.Get() }).Style(small, s.MaxLines(2))
 		})
 
-		ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-			ui.Text("上传地址").Style(small)
-			ui.TextInput(p.uploadURL).Label("上传地址").Style(s.Width(s.Fill))
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+			ui.Text("上传端点").Style(small)
+			ui.DynamicOn(p.endpointRev.Get, func(int) {
+				for i, ed := range p.editors {
+					p.endpointRow(i, ed)
+				}
+			})
 		})
-		ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-			ui.Text("X-Auth-Token").Style(small)
-			ui.TextInput(p.uploadToken).Password(true).Label("X-Auth-Token").Style(s.Width(s.Fill))
+		ui.Row().Style(s.Width(s.Fill)).Children(func() {
+			ui.Button("新增端点").OnClick(p.addEndpoint)
 		})
+
 		ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 			ui.Text("自定义设备名（可选）").Style(small)
 			ui.TextInput(p.uploadName).Label("自定义设备名").Style(s.Width(s.Fill))
@@ -241,12 +406,27 @@ func (p *panel) uploadCard() {
 				}
 			})
 			ui.Button("覆盖上传").OnClick(func() {
-				if p.onOverwrite != nil {
-					p.onOverwrite()
-				}
+				p.overwrite.Set(true)
 			})
 		})
 		ui.Text("覆盖上传会清空服务端该设备的历史数据，只保留本次内容。").Style(small, s.MaxLines(2))
+	})
+}
+
+// endpointRow renders one endpoint: its enable switch, address, token and a
+// delete action.
+func (p *panel) endpointRow(i int, ed *endpointEditor) {
+	ui.Column().Style(endpointBox).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Switch(ed.enabled, fmt.Sprintf("端点 %d", i+1))
+			ui.Spacer()
+			ui.Button("删除").OnClick(func() { p.removeEndpoint(i) })
+		})
+		ui.TextInput(ed.url).Label("上传地址").Style(s.Width(s.Fill))
+		ui.TextInput(ed.token).Password(true).Label("X-Auth-Token").Style(s.Width(s.Fill))
+		ui.Watch(ed.url.Get, func(string, string) { p.updateDirty() })
+		ui.Watch(ed.token.Get, func(string, string) { p.updateDirty() })
+		ui.Watch(ed.enabled.Get, func(bool, bool) { p.updateDirty() })
 	})
 }
 
@@ -261,16 +441,9 @@ func (p *panel) settingsCard() {
 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Switch(p.login, "开机自启动")
-			ui.Spacer()
-			ui.Text(func() string { return p.notice.Get() }).Style(small, s.MaxLines(2))
 		})
 
 		ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
-			ui.PrimaryButton("保存设置").OnClick(func() {
-				if p.onSave != nil {
-					p.onSave()
-				}
-			})
 			ui.Button(func() string {
 				if p.st.Get().Collecting {
 					return "暂停采集"

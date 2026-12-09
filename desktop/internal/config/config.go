@@ -10,16 +10,68 @@ import (
 	"strings"
 )
 
+// Endpoint is one upload destination and its token.
+type Endpoint struct {
+	URL     string `json:"url"`
+	Token   string `json:"token"`
+	Enabled bool   `json:"enabled"`
+}
+
+// UnmarshalJSON treats an endpoint saved without "enabled" as enabled, so
+// files written before the flag existed keep uploading.
+func (e *Endpoint) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		URL     string `json:"url"`
+		Token   string `json:"token"`
+		Enabled *bool  `json:"enabled"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	e.URL = raw.URL
+	e.Token = raw.Token
+	e.Enabled = raw.Enabled == nil || *raw.Enabled
+	return nil
+}
+
 // Config is stored as config.json in the app's user data directory.
 type Config struct {
-	SampleIntervalSec int    `json:"sampleIntervalSec"`
-	StartAtLogin      bool   `json:"startAtLogin"`
-	RetentionDays     int    `json:"retentionDays"`
-	UploadEnabled     bool   `json:"uploadEnabled"`
-	UploadURL         string `json:"uploadUrl"`
-	UploadToken       string `json:"uploadToken"`
-	UploadIntervalSec int    `json:"uploadIntervalSec"`
-	CustomDeviceName  string `json:"customDeviceName"`
+	SampleIntervalSec int        `json:"sampleIntervalSec"`
+	StartAtLogin      bool       `json:"startAtLogin"`
+	RetentionDays     int        `json:"retentionDays"`
+	UploadEnabled     bool       `json:"uploadEnabled"`
+	UploadEndpoints   []Endpoint `json:"uploadEndpoints"`
+	UploadIntervalSec int        `json:"uploadIntervalSec"`
+	CustomDeviceName  string     `json:"customDeviceName"`
+}
+
+// EnabledEndpoints returns the endpoints uploads are sent to.
+func (c Config) EnabledEndpoints() []Endpoint {
+	out := make([]Endpoint, 0, len(c.UploadEndpoints))
+	for _, e := range c.UploadEndpoints {
+		if e.Enabled && e.URL != "" {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// UnmarshalJSON reads the endpoint list and migrates the single
+// uploadUrl/uploadToken pair written by earlier versions.
+func (c *Config) UnmarshalJSON(data []byte) error {
+	type plain Config
+	aux := struct {
+		*plain
+		LegacyURL   string `json:"uploadUrl"`
+		LegacyToken string `json:"uploadToken"`
+	}{plain: (*plain)(c)}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	if len(c.UploadEndpoints) == 0 && (aux.LegacyURL != "" || aux.LegacyToken != "") {
+		c.UploadEndpoints = []Endpoint{{URL: aux.LegacyURL, Token: aux.LegacyToken, Enabled: true}}
+	}
+	return nil
 }
 
 // Default returns a config for this machine.
@@ -65,9 +117,17 @@ func (c *Config) Normalize() {
 	if c.RetentionDays > 365 {
 		c.RetentionDays = 365
 	}
-	c.UploadURL = strings.TrimSpace(c.UploadURL)
-	c.UploadToken = strings.TrimSpace(c.UploadToken)
 	c.CustomDeviceName = strings.TrimSpace(c.CustomDeviceName)
+	endpoints := make([]Endpoint, 0, len(c.UploadEndpoints))
+	for _, e := range c.UploadEndpoints {
+		e.URL = strings.TrimSpace(e.URL)
+		e.Token = strings.TrimSpace(e.Token)
+		if e.URL == "" && e.Token == "" {
+			continue
+		}
+		endpoints = append(endpoints, e)
+	}
+	c.UploadEndpoints = endpoints
 	if c.UploadIntervalSec == 0 {
 		c.UploadIntervalSec = 60
 	}
