@@ -49,9 +49,6 @@ func buildRequest(now time.Time, cfg Config, deviceName, version, platform, mode
 	if mode != ModeOverwrite {
 		mode = ModeMerge
 	}
-	if version == "" {
-		version = "0.3.0"
-	}
 	payload := desktopPayload{
 		Resource: &resourcePayload{
 			CPUPct:        st.Resource.CPUPct,

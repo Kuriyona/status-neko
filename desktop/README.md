@@ -2,7 +2,7 @@
 
 Windows 桌面常驻的状态采集器：记录媒体播放、资源占用与前台应用使用情况，增量写入本地 bbolt 日志。管理面板与托盘菜单用 [MyGo](https://mygo.run) 的原生 UI 绘制，无 WebView、无前端构建。默认不发起网络请求；启用上传后只访问用户配置的地址。
 
-属于 [Status Neko](../README.md) monorepo 的桌面端，版本 **0.3.0**。
+属于 [Status Neko](../README.md) monorepo 的桌面端。
 
 ## 功能
 
