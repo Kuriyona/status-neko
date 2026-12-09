@@ -64,34 +64,60 @@ public final class Recorder {
         return new int[]{percent, charging ? 1 : 0};
     }
 
-    public static String networkType(Context context) {
+    /** Stable code for uploads; the UI maps it to a localized label. */
+    public static String networkTypeCode(Context context) {
         ConnectivityManager manager = context.getSystemService(ConnectivityManager.class);
         if (manager == null) {
-            return "未知";
+            return "other";
         }
         Network network = manager.getActiveNetwork();
         NetworkCapabilities caps = network == null
                 ? null
                 : manager.getNetworkCapabilities(network);
         if (caps == null) {
-            return "未连接";
+            return "none";
         }
         if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
-            return "Wi-Fi";
+            return "wifi";
         }
         if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
-            return "移动网络";
+            return "cellular";
         }
         if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
-            return "以太网";
+            return "ethernet";
         }
         if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
-            return "VPN";
+            return "vpn";
         }
         if (caps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH)) {
-            return "蓝牙网络";
+            return "bluetooth";
         }
-        return "已连接";
+        return "other";
+    }
+
+    public static String networkType(Context context) {
+        return networkLabel(networkTypeCode(context));
+    }
+
+    public static String networkLabel(String code) {
+        switch (code) {
+            case "wifi":
+                return "Wi-Fi";
+            case "cellular":
+                return "移动网络";
+            case "ethernet":
+                return "以太网";
+            case "vpn":
+                return "VPN";
+            case "bluetooth":
+                return "蓝牙网络";
+            case "none":
+                return "未连接";
+            case "other":
+                return "未知";
+            default:
+                return "未知";
+        }
     }
 
     public static boolean hasUsageAccess(Context context) {

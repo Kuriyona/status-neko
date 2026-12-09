@@ -16,6 +16,7 @@ import (
 	"status-neko/internal/config"
 	"status-neko/internal/engine"
 	"status-neko/internal/store"
+	"status-neko/internal/upload"
 )
 
 //go:embed resources/tray.png
@@ -55,6 +56,10 @@ func main() {
 		log.Fatalf("status-neko: open journal %s: %v", dbPath, err)
 	}
 	eng := engine.New(cfgPath, cfg, db)
+	up, err := upload.New(filepath.Join(dataDir, "upload-state.json"), db, eng, appVersion(), uploadConfig(cfg))
+	if err != nil {
+		log.Fatalf("status-neko: open upload state: %v", err)
+	}
 
 	var (
 		win         *mygo.Window
@@ -65,6 +70,7 @@ func main() {
 	)
 	stopEverything := func() {
 		shutdown.Do(func() {
+			up.Stop()
 			eng.Stop()
 			_ = db.Close()
 		})
@@ -101,17 +107,39 @@ func main() {
 				win.Hide()
 			}
 		})
+		up.SetEmitter(func(st upload.Status) {
+			if win != nil {
+				win.Update(func() { p.uploadNote.Set(st.Text()) })
+			}
+		})
 
 		p.onSave = func() {
 			next := eng.Config()
 			next.SampleIntervalSec = parseInterval(p.sampleSec.Peek(), next.SampleIntervalSec)
+			next.UploadEnabled = p.uploadEnabled.Peek()
+			next.UploadURL = p.uploadURL.Peek()
+			next.UploadToken = p.uploadToken.Peek()
+			next.CustomDeviceName = p.uploadName.Peek()
+			next.UploadIntervalSec = parseInterval(p.uploadSec.Peek(), next.UploadIntervalSec)
+			next.Normalize()
+			if next.UploadEnabled && next.UploadURL == "" {
+				p.notice.Set("启用上传前请填写上传地址")
+				return
+			}
 			if err := eng.SetConfig(next); err != nil {
 				p.notice.Set("保存失败：" + err.Error())
 				return
 			}
+			up.SetConfig(uploadConfig(next))
 			p.sampleSec.Set(strconv.Itoa(next.SampleIntervalSec))
+			p.uploadURL.Set(next.UploadURL)
+			p.uploadToken.Set(next.UploadToken)
+			p.uploadName.Set(next.CustomDeviceName)
+			p.uploadSec.Set(strconv.Itoa(next.UploadIntervalSec))
 			p.notice.Set("设置已保存")
 		}
+		p.onUpload = func() { up.Trigger(upload.ModeMerge) }
+		p.onOverwrite = func() { up.Trigger(upload.ModeOverwrite) }
 		p.onToggle = func() {
 			if eng.ToggleCollecting() {
 				p.notice.Set("已恢复采集")
@@ -173,6 +201,7 @@ func main() {
 				item.SetChecked(st.Collecting)
 			}
 		})
+		up.Start()
 		eng.Start()
 	})
 
@@ -185,6 +214,25 @@ func main() {
 		log.Fatal(err)
 	}
 	stopEverything()
+}
+
+// appVersion is the packaged version, or the source default in a dev run.
+func appVersion() string {
+	if v := mygo.App.Version(); v != "" {
+		return v
+	}
+	return "0.2.0"
+}
+
+// uploadConfig maps the app settings onto the uploader's subset.
+func uploadConfig(c config.Config) upload.Config {
+	return upload.Config{
+		Enabled:     c.UploadEnabled,
+		URL:         c.UploadURL,
+		Token:       c.UploadToken,
+		IntervalSec: c.UploadIntervalSec,
+		CustomName:  c.CustomDeviceName,
+	}
 }
 
 // parseInterval parses a user-typed interval, falling back on nonsense.

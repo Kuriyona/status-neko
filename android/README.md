@@ -1,6 +1,6 @@
 # Status Neko for Android
 
-Android 端的本地状态记录器，版本 **0.1.0**。界面用原生 View + Material 3 构建，无 WebView、不联网。
+Android 端的本地状态记录器，版本 **0.2.0**。界面用原生 View + Material 3 构建，无 WebView；默认不联网，可选把状态上传到自建接口。
 
 ## 功能
 
@@ -8,6 +8,7 @@ Android 端的本地状态记录器，版本 **0.1.0**。界面用原生 View + 
 - **屏幕时间**：通过 `UsageStatsManager` 统计最近 7 天每天设备亮屏总时长，只包括亮屏时长，不记录应用明细。
 - **自动记录**：可选的 WorkManager 周期任务，每 15 分钟把电量与网络状态写入本地历史。
 - **历史记录**：最近 200 条记录保存在 `SharedPreferences`，界面显示最近 50 条，可清空。
+- **可选上传**：配置地址与 `X-Auth-Token` 后，每 15 分钟上传电量、网络与 7 天屏幕时间；默认关闭。契约见 [API.md](../API.md)。
 
 ## 构建
 
@@ -51,6 +52,7 @@ keytool -genkeypair -keystore release.jks -alias status-neko \
 | 权限 | 用途 |
 | --- | --- |
 | `ACCESS_NETWORK_STATE` | 判断当前网络类型 |
+| `INTERNET` | 启用上传后访问用户配置的接口 |
 | `PACKAGE_USAGE_STATS` | 读取屏幕使用事件（需用户在系统设置中手动授予「使用情况访问」） |
 
 未授予使用情况访问时，屏幕时间区域会显示提示并提供跳转入口，其余功能正常。
@@ -62,11 +64,14 @@ keytool -genkeypair -keystore release.jks -alias status-neko \
 | `app/src/main/java/com/kuriyona/statusneko/MainActivity.java` | 界面与刷新调度 |
 | `.../Recorder.java` | 电量、网络、屏幕时间读取 |
 | `.../LogStore.java` | 历史记录持久化（SharedPreferences，上限 200 条） |
-| `.../Scheduler.java` | 15 分钟周期任务开关 |
+| `.../Scheduler.java` | 15 分钟周期任务与上传任务开关 |
 | `.../LogWorker.java` | 周期任务的 Worker 入口 |
+| `.../UploadConfig.java` | 上传设置与最近结果（SharedPreferences `upload`） |
+| `.../Uploader.java` | 构造并发送上传请求 |
+| `.../UploadWorker.java` | 周期 / 一次性上传 Worker |
 | `app/src/main/res/` | 主题与字符串（`values-v31` 使用动态取色） |
 
 ## 版本
 
-- `app/build.gradle.kts` 的 `versionName = "0.1.0"`，`versionCode = 1`。
+- `app/build.gradle.kts` 的 `versionName = "0.2.0"`，`versionCode = 2`。
 - 发版时 `versionName` 与桌面端 `desktop/mygo.json` 保持一致，`versionCode` 每次递增。

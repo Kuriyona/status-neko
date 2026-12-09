@@ -1,6 +1,6 @@
 # Status Neko Desktop
 
-Windows 后台状态采集器：SMTC 媒体、资源占用、前台应用区间增量写入本地 bbolt 日志，不联网。界面用 MyGo 原生 UI（无 WebView），托盘常驻。Go 1.27。
+Windows 后台状态采集器：SMTC 媒体、资源占用、前台应用区间增量写入本地 bbolt 日志；默认不联网，可选上传到配置的接口。界面用 MyGo 原生 UI（无 WebView），托盘常驻。Go 1.27。
 
 本目录即 Go 模块根目录；命令均在此目录执行。仓库总览见 [../README.md](../README.md)。
 
@@ -26,8 +26,9 @@ Windows 后台状态采集器：SMTC 媒体、资源占用、前台应用区间�
 | `panel.go` | MyGo 面板视图与信号；`panel_test.go` 用 `ui.NewTester` 驱动 |
 | `internal/model` | 事件类型：`resource` / `foreground` / `media` |
 | `internal/config` | `config.json` 读写、默认值、区间钳制 |
-| `internal/store` | bbolt 事件日志、`lastSeq`、按保留天数清理 |
+| `internal/store` | bbolt 事件日志、`lastSeq`、按保留天数清理、按 `seq` 读取增量 |
 | `internal/collect` | `resource.go`（gopsutil + GPU 计数器）、`foreground_windows.go`、`media_windows.go`（自实现 WinRT/SMTC） |
+| `internal/upload` | 请求构造、`POST /status/v1`、`X-Auth-Token`、上传游标、设备类型判断 |
 | `internal/engine` | 采样、前台轮询、媒体状态、清理、状态快照 |
 
 ## 不变量
@@ -39,7 +40,10 @@ Windows 后台状态采集器：SMTC 媒体、资源占用、前台应用区间�
 - 后台 goroutine 不得直接写信号：走 `win.Update` / `Context.Post`。
 - Windows 专用代码使用 `//go:build windows`，并在 `*_other.go` 提供 stub。
 - 配置原子写入且权限 0600。
-- 关闭窗口只隐藏，退出仅来自托盘或系统；`OnBeforeQuit` 中先 `engine.Stop()` 再关库。
+- 关闭窗口只隐藏，退出仅来自托盘或系统；`OnBeforeQuit` 中先停止 uploader 与 `engine`，再关库。
+- 上传默认关闭；token 只放 `config.json`（0600），不写日志、不进 URL。
+- 上传游标 `upload-state.json` 只在成功响应后推进；失败重发依赖服务端按时间戳与键去重。
+- 上传地址接受 http/https；平台字段区分 `windows-desktop` / `windows-laptop`。
 
 ## 注意
 

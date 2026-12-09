@@ -71,6 +71,37 @@ func (s *Store) Append(ev model.Event) (model.Event, error) {
 	return ev, err
 }
 
+// LastSeq returns the newest assigned sequence number, or 0 when empty.
+func (s *Store) LastSeq() (uint64, error) {
+	var seq uint64
+	err := s.db.View(func(tx *bolt.Tx) error {
+		seq = decodeSeq(tx.Bucket(bucketMeta).Get(keyLastSeq))
+		return nil
+	})
+	return seq, err
+}
+
+// After returns up to limit events with a sequence greater than after, oldest
+// first. A non-positive limit returns every matching event.
+func (s *Store) After(after uint64, limit int) ([]model.Event, error) {
+	var out []model.Event
+	err := s.db.View(func(tx *bolt.Tx) error {
+		c := tx.Bucket(bucketEvents).Cursor()
+		for k, v := c.Seek(encodeSeq(after + 1)); k != nil; k, v = c.Next() {
+			var ev model.Event
+			if err := json.Unmarshal(v, &ev); err != nil {
+				continue
+			}
+			out = append(out, ev)
+			if limit > 0 && len(out) >= limit {
+				break
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
 // Prune deletes events older than cutoff.
 func (s *Store) Prune(cutoff time.Time) (int, error) {
 	var removed int

@@ -1,14 +1,17 @@
 package com.kuriyona.statusneko;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -36,6 +39,11 @@ public class MainActivity extends Activity {
     private MaterialButton grantScreenButton;
     private LinearLayout historyRows;
     private TextView historyEmpty;
+    private MaterialSwitch uploadToggle;
+    private EditText uploadUrl;
+    private EditText uploadToken;
+    private EditText uploadName;
+    private TextView uploadStatus;
     private final SimpleDateFormat timeFormat =
             new SimpleDateFormat("HH:mm:ss", Locale.getDefault());
 
@@ -52,6 +60,7 @@ public class MainActivity extends Activity {
         public void run() {
             refreshScreenTime();
             refreshHistory();
+            updateUploadStatus();
             handler.postDelayed(this, 60000);
         }
     };
@@ -70,6 +79,7 @@ public class MainActivity extends Activity {
         refreshLive();
         refreshHistory();
         refreshScreenTime();
+        updateUploadStatus();
         handler.postDelayed(liveTick, 2000);
         handler.postDelayed(screenTick, 60000);
     }
@@ -104,6 +114,7 @@ public class MainActivity extends Activity {
         buildLiveCard(root);
         buildScreenCard(root);
         buildAutoCard(root);
+        buildUploadCard(root);
         buildHistoryCard(root);
         return scroll;
     }
@@ -164,6 +175,141 @@ public class MainActivity extends Activity {
             toast(checked ? "已开启自动记录" : "已关闭自动记录");
         });
         content.addView(toggle);
+    }
+
+    private void buildUploadCard(LinearLayout root) {
+        LinearLayout content = newCard(root);
+        sectionTitle(content, "上传", "默认关闭；启用后每 15 分钟上传一次");
+
+        uploadToggle = new MaterialSwitch(this);
+        uploadToggle.setText("启用上传");
+        uploadToggle.setChecked(UploadConfig.isEnabled(this));
+        content.addView(uploadToggle);
+
+        uploadUrl = addInput(content, "上传地址",
+                UploadConfig.url(this),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        uploadToken = addInput(content, "X-Auth-Token",
+                UploadConfig.token(this),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        uploadName = addInput(content, "自定义设备名（可选）",
+                UploadConfig.customName(this),
+                InputType.TYPE_CLASS_TEXT);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.END);
+        MaterialButton save = new MaterialButton(this);
+        save.setText("保存上传设置");
+        save.setOnClickListener(v -> saveUploadSettings());
+        MaterialButton upload = new MaterialButton(this, null,
+                com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        upload.setText("立即上传");
+        upload.setOnClickListener(v -> uploadNow());
+        LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        saveParams.rightMargin = dp(8);
+        row.addView(save, saveParams);
+        row.addView(upload);
+        content.addView(row);
+
+        LinearLayout overwriteRow = new LinearLayout(this);
+        overwriteRow.setGravity(Gravity.END);
+        MaterialButton overwrite = new MaterialButton(this, null,
+                com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        overwrite.setText("覆盖上传");
+        overwrite.setOnClickListener(v -> overwriteNow());
+        overwriteRow.addView(overwrite);
+        content.addView(overwriteRow);
+
+        uploadStatus = styled("", com.google.android.material.R.style.TextAppearance_Material3_BodySmall);
+        uploadStatus.setTextColor(color(com.google.android.material.R.attr.colorOnSurfaceVariant));
+        uploadStatus.setPadding(0, dp(8), 0, 0);
+        content.addView(uploadStatus);
+        updateUploadStatus();
+    }
+
+    private EditText addInput(LinearLayout parent, String hint, String value, int inputType) {
+        EditText input = new EditText(this);
+        input.setHint(hint);
+        input.setText(value);
+        input.setInputType(inputType);
+        input.setSingleLine(true);
+        input.setPadding(0, dp(4), 0, dp(4));
+        parent.addView(input);
+        return input;
+    }
+
+    private boolean saveUploadSettings() {
+        String url = uploadUrl.getText().toString().trim();
+        boolean enabled = uploadToggle.isChecked();
+        if (enabled) {
+            if (url.isEmpty()) {
+                toast("请填写上传地址");
+                return false;
+            }
+            if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                toast("上传地址需以 http:// 或 https:// 开头");
+                return false;
+            }
+        }
+        UploadConfig.save(this, enabled, url,
+                uploadToken.getText().toString(), uploadName.getText().toString());
+        Scheduler.setUploadEnabled(this, enabled);
+        updateUploadStatus();
+        return true;
+    }
+
+    private void uploadNow() {
+        if (!saveUploadSettings()) {
+            return;
+        }
+        startUpload("merge");
+    }
+
+    private void overwriteNow() {
+        if (!saveUploadSettings()) {
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("覆盖上传")
+                .setMessage("将清空服务端该设备的历史数据，只保留本次内容。")
+                .setPositiveButton("覆盖", (dialog, which) -> startUpload("overwrite"))
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void startUpload(String mode) {
+        uploadStatus.setText("正在上传…");
+        new Thread(() -> {
+            Uploader.Result result = Uploader.upload(this, mode);
+            if (result.ok) {
+                UploadConfig.recordSuccess(this, System.currentTimeMillis());
+            } else {
+                UploadConfig.recordError(this, result.message);
+            }
+            runOnUiThread(() -> {
+                updateUploadStatus();
+                toast(result.ok ? "上传成功" : "上传失败：" + result.message);
+            });
+        }, "upload-now").start();
+    }
+
+    private void updateUploadStatus() {
+        if (uploadStatus == null) {
+            return;
+        }
+        String error = UploadConfig.lastError(this);
+        long successAt = UploadConfig.lastSuccessAt(this);
+        if (!error.isEmpty()) {
+            uploadStatus.setText("最近失败：" + error);
+        } else if (successAt > 0) {
+            uploadStatus.setText("上次成功："
+                    + timeFormat.format(new Date(successAt)));
+        } else if (UploadConfig.isEnabled(this)) {
+            uploadStatus.setText("尚未上传");
+        } else {
+            uploadStatus.setText("上传未启用");
+        }
     }
 
     private void buildHistoryCard(LinearLayout root) {
@@ -379,6 +525,9 @@ public class MainActivity extends Activity {
         toast("正在记录…");
         new Thread(() -> {
             LogStore.Entry entry = Recorder.record(this);
+            if (UploadConfig.isEnabled(this)) {
+                Scheduler.enqueueUpload(this);
+            }
             runOnUiThread(() -> {
                 refreshLive();
                 refreshHistory();

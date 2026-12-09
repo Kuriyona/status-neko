@@ -39,17 +39,32 @@ type panel struct {
 	login     *ui.Signal[bool]
 	notice    *ui.Signal[string]
 
-	onSave   func()
-	onToggle func()
-	onLogin  func(bool)
+	uploadEnabled *ui.Signal[bool]
+	uploadURL     *ui.Signal[string]
+	uploadToken   *ui.Signal[string]
+	uploadName    *ui.Signal[string]
+	uploadSec     *ui.Signal[string]
+	uploadNote    *ui.Signal[string]
+
+	onSave      func()
+	onToggle    func()
+	onLogin     func(bool)
+	onUpload    func()
+	onOverwrite func()
 }
 
 func newPanel() *panel {
 	return &panel{
-		st:        ui.NewSignal(engine.State{}),
-		sampleSec: ui.NewSignal("15"),
-		login:     ui.NewSignal(false),
-		notice:    ui.NewSignal(""),
+		st:            ui.NewSignal(engine.State{}),
+		sampleSec:     ui.NewSignal("15"),
+		login:         ui.NewSignal(false),
+		notice:        ui.NewSignal(""),
+		uploadEnabled: ui.NewSignal(false),
+		uploadURL:     ui.NewSignal(""),
+		uploadToken:   ui.NewSignal(""),
+		uploadName:    ui.NewSignal(""),
+		uploadSec:     ui.NewSignal("60"),
+		uploadNote:    ui.NewSignal("上传未启用"),
 	}
 }
 
@@ -58,6 +73,15 @@ func (p *panel) load(cfg config.Config, st engine.State) {
 	p.st.Set(st)
 	p.sampleSec.Set(strconv.Itoa(cfg.SampleIntervalSec))
 	p.login.Set(cfg.StartAtLogin)
+	p.uploadEnabled.Set(cfg.UploadEnabled)
+	p.uploadURL.Set(cfg.UploadURL)
+	p.uploadToken.Set(cfg.UploadToken)
+	p.uploadName.Set(cfg.CustomDeviceName)
+	interval := cfg.UploadIntervalSec
+	if interval <= 0 {
+		interval = 60
+	}
+	p.uploadSec.Set(strconv.Itoa(interval))
 }
 
 func (p *panel) view() {
@@ -68,6 +92,7 @@ func (p *panel) view() {
 				p.mediaCard()
 				p.resourceCard()
 				p.foregroundCard()
+				p.uploadCard()
 				p.settingsCard()
 			})
 		})
@@ -180,6 +205,48 @@ func (p *panel) foregroundCard() {
 			}
 			return fmt.Sprintf("已持续 %s · PID %d", formatDuration(time.Duration(st.Foreground.DurationMs)*time.Millisecond), st.Foreground.PID)
 		}).Style(small)
+	})
+}
+
+func (p *panel) uploadCard() {
+	ui.Column().Style(card).Children(func() {
+		ui.Text("上传").Style(section)
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Switch(p.uploadEnabled, "启用上传")
+			ui.Spacer()
+			ui.Text(func() string { return p.uploadNote.Get() }).Style(small, s.MaxLines(2))
+		})
+
+		ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+			ui.Text("上传地址").Style(small)
+			ui.TextInput(p.uploadURL).Label("上传地址").Style(s.Width(s.Fill))
+		})
+		ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+			ui.Text("X-Auth-Token").Style(small)
+			ui.TextInput(p.uploadToken).Password(true).Label("X-Auth-Token").Style(s.Width(s.Fill))
+		})
+		ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+			ui.Text("自定义设备名（可选）").Style(small)
+			ui.TextInput(p.uploadName).Label("自定义设备名").Style(s.Width(s.Fill))
+		})
+		ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+			ui.Text("上传间隔（秒）").Style(small)
+			ui.TextInput(p.uploadSec).Label("上传间隔").Style(s.Width(s.Fill))
+		})
+
+		ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+			ui.Button("立即上传").OnClick(func() {
+				if p.onUpload != nil {
+					p.onUpload()
+				}
+			})
+			ui.Button("覆盖上传").OnClick(func() {
+				if p.onOverwrite != nil {
+					p.onOverwrite()
+				}
+			})
+		})
+		ui.Text("覆盖上传会清空服务端该设备的历史数据，只保留本次内容。").Style(small, s.MaxLines(2))
 	})
 }
 

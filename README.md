@@ -1,6 +1,6 @@
 # Status Neko
 
-跨平台的本地状态采集工具集，当前版本 **0.1.0**。所有数据只保存在设备本地，不发起网络请求。
+跨平台的本地状态采集工具集，当前版本 **0.2.0**。默认只把数据保存在设备本地；可选择上传到自建接口，契约见 [API.md](API.md)。
 
 | 组件 | 平台 | 技术栈 | 采集内容 |
 | --- | --- | --- | --- |
@@ -11,6 +11,7 @@
 
 ```text
 status-neko/
+├── API.md                  # 上传接口契约
 ├── assets/icon.svg         # 图标母版（所有客户端由此生成）
 ├── scripts/build.ps1       # 统一构建脚本（两端 → build/）
 ├── desktop/                # Windows 桌面端（Go，模块根目录）
@@ -60,7 +61,7 @@ cd android
 
 ## 版本
 
-当前为 `0.1.0`，两个组件的版本号需要同步维护：
+当前为 `0.2.0`，两个组件的版本号需要同步维护：
 
 - 桌面端：`desktop/mygo.json` 的 `version`
 - Android：`android/app/build.gradle.kts` 的 `versionName`（`versionCode` 为单调递增整数）

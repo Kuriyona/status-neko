@@ -7,13 +7,19 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Config is stored as config.json in the app's user data directory.
 type Config struct {
-	SampleIntervalSec int  `json:"sampleIntervalSec"`
-	StartAtLogin      bool `json:"startAtLogin"`
-	RetentionDays     int  `json:"retentionDays"`
+	SampleIntervalSec int    `json:"sampleIntervalSec"`
+	StartAtLogin      bool   `json:"startAtLogin"`
+	RetentionDays     int    `json:"retentionDays"`
+	UploadEnabled     bool   `json:"uploadEnabled"`
+	UploadURL         string `json:"uploadUrl"`
+	UploadToken       string `json:"uploadToken"`
+	UploadIntervalSec int    `json:"uploadIntervalSec"`
+	CustomDeviceName  string `json:"customDeviceName"`
 }
 
 // Default returns a config for this machine.
@@ -21,6 +27,7 @@ func Default() Config {
 	c := Config{
 		SampleIntervalSec: 15,
 		RetentionDays:     7,
+		UploadIntervalSec: 60,
 	}
 	c.Normalize()
 	return c
@@ -57,6 +64,18 @@ func (c *Config) Normalize() {
 	}
 	if c.RetentionDays > 365 {
 		c.RetentionDays = 365
+	}
+	c.UploadURL = strings.TrimSpace(c.UploadURL)
+	c.UploadToken = strings.TrimSpace(c.UploadToken)
+	c.CustomDeviceName = strings.TrimSpace(c.CustomDeviceName)
+	if c.UploadIntervalSec == 0 {
+		c.UploadIntervalSec = 60
+	}
+	if c.UploadIntervalSec < 10 {
+		c.UploadIntervalSec = 10
+	}
+	if c.UploadIntervalSec > 3600 {
+		c.UploadIntervalSec = 3600
 	}
 }
 
