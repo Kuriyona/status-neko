@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 1024x1024 母版按 0.086 缩放并偏移，保证眼睛和耳尖落在自适应图标安全区内 -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M19.428,71.98 L28.458,38.87 L53.398,65.1 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M25.878,65.96 L30.866,47.814 L44.54,62.176 Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M88.572,71.98 L79.542,38.87 L54.602,65.1 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M82.122,65.96 L77.134,47.814 L63.46,62.176 Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M-4.48,114.98 a58.48,58.48 0 1,0 116.96,0 a58.48,58.48 0 1,0 -116.96,0 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M34.22,78 a6.02,6.02 0 1,0 12.04,0 a6.02,6.02 0 1,0 -12.04,0 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M61.74,78 a6.02,6.02 0 1,0 12.04,0 a6.02,6.02 0 1,0 -12.04,0 Z" />
+</vector>

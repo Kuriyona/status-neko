@@ -1,0 +1,176 @@
+package com.kuriyona.statusneko;
+
+import android.app.AppOpsManager;
+import android.app.usage.UsageEvents;
+import android.app.usage.UsageStatsManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.os.BatteryManager;
+import android.os.Process;
+
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.List;
+
+/** Reads battery, network type and per-day screen-on time. */
+public final class Recorder {
+
+    private Recorder() {
+    }
+
+    public static final class Status {
+        public final int batteryPercent;
+        public final boolean charging;
+        public final String network;
+
+        Status(int batteryPercent, boolean charging, String network) {
+            this.batteryPercent = batteryPercent;
+            this.charging = charging;
+            this.network = network;
+        }
+    }
+
+    public static Status read(Context context) {
+        int[] battery = batteryStatus(context);
+        return new Status(battery[0], battery[1] == 1, networkType(context));
+    }
+
+    public static LogStore.Entry record(Context context) {
+        Status status = read(context);
+        LogStore.Entry entry = new LogStore.Entry(
+                System.currentTimeMillis(),
+                status.batteryPercent, status.charging, status.network);
+        LogStore.append(context, entry);
+        return entry;
+    }
+
+    /** @return {percent, charging ? 1 : 0} */
+    public static int[] batteryStatus(Context context) {
+        Intent intent = context.registerReceiver(
+                null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (intent == null) {
+            return new int[]{-1, 0};
+        }
+        int level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+        int scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+        int status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, 0);
+        boolean charging = status == BatteryManager.BATTERY_STATUS_CHARGING
+                || status == BatteryManager.BATTERY_STATUS_FULL;
+        int percent = level >= 0 && scale > 0 ? Math.round(level * 100f / scale) : -1;
+        return new int[]{percent, charging ? 1 : 0};
+    }
+
+    public static String networkType(Context context) {
+        ConnectivityManager manager = context.getSystemService(ConnectivityManager.class);
+        if (manager == null) {
+            return "未知";
+        }
+        Network network = manager.getActiveNetwork();
+        NetworkCapabilities caps = network == null
+                ? null
+                : manager.getNetworkCapabilities(network);
+        if (caps == null) {
+            return "未连接";
+        }
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+            return "Wi-Fi";
+        }
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
+            return "移动网络";
+        }
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+            return "以太网";
+        }
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+            return "VPN";
+        }
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH)) {
+            return "蓝牙网络";
+        }
+        return "已连接";
+    }
+
+    public static boolean hasUsageAccess(Context context) {
+        AppOpsManager ops = context.getSystemService(AppOpsManager.class);
+        if (ops == null) {
+            return false;
+        }
+        int mode = ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS,
+                Process.myUid(), context.getPackageName());
+        return mode == AppOpsManager.MODE_ALLOWED;
+    }
+
+    public static final class DailyScreen {
+        public final long dayStart;
+        public final double minutes;
+
+        DailyScreen(long dayStart, double minutes) {
+            this.dayStart = dayStart;
+            this.minutes = minutes;
+        }
+    }
+
+    /** Oldest day first; the last entry is today. Empty when usage access is missing. */
+    public static List<DailyScreen> weeklyScreenTime(Context context) {
+        List<DailyScreen> result = new ArrayList<>();
+        if (!hasUsageAccess(context)) {
+            return result;
+        }
+        UsageStatsManager usm = context.getSystemService(UsageStatsManager.class);
+        if (usm == null) {
+            return result;
+        }
+
+        long[] starts = new long[7];
+        Calendar cal = Calendar.getInstance();
+        cal.set(Calendar.HOUR_OF_DAY, 0);
+        cal.set(Calendar.MINUTE, 0);
+        cal.set(Calendar.SECOND, 0);
+        cal.set(Calendar.MILLISECOND, 0);
+        for (int i = 6; i >= 0; i--) {
+            starts[i] = cal.getTimeInMillis();
+            cal.add(Calendar.DAY_OF_MONTH, -1);
+        }
+
+        long now = System.currentTimeMillis();
+        for (int i = 0; i < 7; i++) {
+            long start = starts[i];
+            long end = i == 6 ? now : Math.min(starts[i + 1], now);
+            double minutes = end > start ? onScreenMinutes(usm, start, end) : 0;
+            result.add(new DailyScreen(start, minutes));
+        }
+        return result;
+    }
+
+    private static double onScreenMinutes(UsageStatsManager usm, long start, long end) {
+        UsageEvents events = usm.queryEvents(start, end);
+        if (events == null) {
+            return 0;
+        }
+        UsageEvents.Event event = new UsageEvents.Event();
+        long onSince = -1;
+        long total = 0;
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event);
+            int type = event.getEventType();
+            if (type == UsageEvents.Event.SCREEN_INTERACTIVE) {
+                if (onSince < 0) {
+                    onSince = event.getTimeStamp();
+                }
+            } else if (type == UsageEvents.Event.SCREEN_NON_INTERACTIVE) {
+                if (onSince >= 0) {
+                    total += Math.max(0, event.getTimeStamp() - onSince);
+                    onSince = -1;
+                }
+            }
+        }
+        if (onSince >= 0) {
+            total += Math.max(0, end - onSince);
+        }
+        return total / 60000.0;
+    }
+}

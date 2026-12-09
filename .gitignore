@@ -1,0 +1,6 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# 根目录遗留构建产物（desktop/build 由 desktop/.gitignore 忽略）
+/build/
