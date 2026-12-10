@@ -255,7 +255,7 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
 | 400 | `invalid_payload` | 字段缺失、类型或范围错误 |
 | 400 | `unsupported_schema` | `schemaVersion` 高于服务端支持 |
 | 401 | `unauthorized` | 缺少或错误的 `X-Auth-Token` |
-| 413 | `payload_too_large` | 请求体超过 256 KiB |
+| 413 | `payload_too_large` | 请求体超过 1 MiB |
 | 429 | `rate_limited` | 请求过于频繁，可重试 |
 | 500 | `internal` | 服务端内部错误，可重试 |
 
@@ -263,7 +263,7 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
 
 ## 限制与校验
 
-- 请求体上限 256 KiB。
+- 请求体上限 1 MiB。
 - `screenUsage` 与 `health.days` 最多各 7 项；`apps` 只包含用户启用的应用，键为显示名称，最多 n 个。
 - 字符串字段最长 512 字符，服务端可选择拒绝超长值。
 - `sentAt`、`at` 以及 `apps` 的时间值必须带时区；允许客户端时钟偏差 ±24 小时。
