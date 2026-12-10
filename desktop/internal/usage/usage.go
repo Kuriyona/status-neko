@@ -79,16 +79,21 @@ func (s *Store) Snapshot() map[string]Entry {
 	return out
 }
 
-// Prune drops entries last used before cutoff and reports how many went.
-func (s *Store) Prune(cutoff time.Time) (int, error) {
+// Prune drops entries last used before cutoff, unless keep reports that the
+// app must be retained, and reports how many went.
+func (s *Store) Prune(cutoff time.Time, keep func(app string) bool) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0
-	for app, entry := range s.apps {
-		if entry.LastUsedAt.Before(cutoff) {
-			delete(s.apps, app)
-			n++
+	for app, e := range s.apps {
+		if !e.LastUsedAt.Before(cutoff) {
+			continue
 		}
+		if keep != nil && keep(app) {
+			continue
+		}
+		delete(s.apps, app)
+		n++
 	}
 	if n == 0 {
 		return 0, nil

@@ -34,6 +34,21 @@ func (e *Endpoint) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// AppRule configures one app's upload: whether it is included and the name
+// it is uploaded under. App is the executable base name for apps, or the
+// media session's source app ID for media apps.
+type AppRule struct {
+	App         string `json:"app"`
+	DisplayName string `json:"displayName,omitempty"`
+	Enabled     bool   `json:"enabled"`
+}
+
+// Configured reports whether the rule is kept: enabling the app or giving it
+// a display name pins it past the usage retention window.
+func (r AppRule) Configured() bool {
+	return r.Enabled || strings.TrimSpace(r.DisplayName) != ""
+}
+
 // Config is stored as config.json in the app's user data directory.
 type Config struct {
 	SampleIntervalSec int        `json:"sampleIntervalSec"`
@@ -43,6 +58,9 @@ type Config struct {
 	UploadEndpoints   []Endpoint `json:"uploadEndpoints"`
 	UploadIntervalSec int        `json:"uploadIntervalSec"`
 	CustomDeviceName  string     `json:"customDeviceName"`
+	AppUploadLimit    int        `json:"appUploadLimit"`
+	AppRules          []AppRule  `json:"appRules"`
+	MediaAppRules     []AppRule  `json:"mediaAppRules"`
 }
 
 // EnabledEndpoints returns the endpoints uploads are sent to.
@@ -80,6 +98,7 @@ func Default() Config {
 		SampleIntervalSec: 15,
 		RetentionDays:     7,
 		UploadIntervalSec: 60,
+		AppUploadLimit:    5,
 	}
 	c.Normalize()
 	return c
@@ -137,6 +156,38 @@ func (c *Config) Normalize() {
 	if c.UploadIntervalSec > 3600 {
 		c.UploadIntervalSec = 3600
 	}
+	if c.AppUploadLimit == 0 {
+		c.AppUploadLimit = 5
+	}
+	if c.AppUploadLimit < 1 {
+		c.AppUploadLimit = 1
+	}
+	if c.AppUploadLimit > 100 {
+		c.AppUploadLimit = 100
+	}
+	c.AppRules = normalizeRules(c.AppRules)
+	c.MediaAppRules = normalizeRules(c.MediaAppRules)
+}
+
+// normalizeRules trims the rules, drops ones that are not configured and
+// keeps the last rule for each app.
+func normalizeRules(rules []AppRule) []AppRule {
+	out := make([]AppRule, 0, len(rules))
+	at := make(map[string]int, len(rules))
+	for _, r := range rules {
+		r.App = strings.TrimSpace(r.App)
+		r.DisplayName = strings.TrimSpace(r.DisplayName)
+		if r.App == "" || !r.Configured() {
+			continue
+		}
+		if i, ok := at[r.App]; ok {
+			out[i] = r
+			continue
+		}
+		at[r.App] = len(out)
+		out = append(out, r)
+	}
+	return out
 }
 
 // Save writes the config atomically with owner-only permissions.

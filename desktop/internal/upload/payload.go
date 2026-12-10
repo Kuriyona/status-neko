@@ -1,12 +1,13 @@
 package upload
 
 import (
-	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"status-neko/internal/config"
 	"status-neko/internal/engine"
+	"status-neko/internal/model"
 	"status-neko/internal/usage"
 )
 
@@ -57,30 +58,23 @@ func buildRequest(now time.Time, cfg Config, deviceName, version, platform, mode
 			GPUPct:        st.Resource.GPUPct,
 			At:            stamp(st.ResourceAt, now),
 		},
-		Apps: make(map[string]string, len(apps)),
+		Apps: selectApps(now, cfg, st, apps),
 	}
 	if st.HasMedia {
-		payload.Media = &mediaPayload{
-			App:    st.Media.App,
-			Title:  st.Media.Title,
-			Artist: st.Media.Artist,
-			Album:  st.Media.Album,
-			Status: st.Media.Status,
-			At:     stamp(st.MediaAt, now),
+		if rule, ok := ruleFor(cfg.MediaAppRules, st.Media.App); ok && rule.Enabled {
+			app := rule.DisplayName
+			if app == "" {
+				app = model.MediaAppName(st.Media.App)
+			}
+			payload.Media = &mediaPayload{
+				App:    app,
+				Title:  st.Media.Title,
+				Artist: st.Media.Artist,
+				Album:  st.Media.Album,
+				Status: st.Media.Status,
+				At:     stamp(st.MediaAt, now),
+			}
 		}
-	}
-	root := systemRoot()
-	for app, entry := range apps {
-		if app == "" || isSystemPath(root, entry.Path) {
-			continue
-		}
-		payload.Apps[app] = stamp(entry.LastUsedAt, now)
-	}
-	// The app in the foreground is being used right now; it counts as used at
-	// upload time even though its session has not closed yet, and is included
-	// even when the local usage map has no entry for it.
-	if st.HasForeground && st.Foreground.App != "" && !isSystemPath(root, st.ForegroundPath) {
-		payload.Apps[st.Foreground.App] = now.Format(time.RFC3339)
 	}
 	return request{
 		SchemaVersion: SchemaVersion,
@@ -95,44 +89,96 @@ func buildRequest(now time.Time, cfg Config, deviceName, version, platform, mode
 	}
 }
 
+// selectApps maps the latest used enabled apps to display names, newest
+// first, capped at the configured limit. Apps sharing a display name are one
+// entry, with the newest use.
+func selectApps(now time.Time, cfg Config, st engine.State, apps map[string]usage.Entry) map[string]string {
+	limit := cfg.AppUploadLimit
+	if limit <= 0 {
+		limit = 5
+	}
+	rules := ruleIndex(cfg.AppRules)
+	seen := make(map[string]usage.Entry, len(apps))
+	for app, entry := range apps {
+		if app == "" {
+			continue
+		}
+		if rule, ok := rules[app]; ok && rule.Enabled {
+			seen[app] = entry
+		}
+	}
+	// The app in the foreground is being used right now, even though its
+	// session has not closed and the usage map may have no entry for it.
+	if st.HasForeground && st.Foreground.App != "" {
+		if rule, ok := rules[st.Foreground.App]; ok && rule.Enabled {
+			seen[st.Foreground.App] = usage.Entry{LastUsedAt: now}
+		}
+	}
+	latest := make(map[string]time.Time, len(seen))
+	for app, entry := range seen {
+		name := displayName(rules[app], app)
+		at := entry.LastUsedAt
+		if at.IsZero() {
+			at = now
+		}
+		if at.After(latest[name]) {
+			latest[name] = at
+		}
+	}
+	out := make(map[string]string, min(limit, len(latest)))
+	name := make([]string, 0, len(latest))
+	for n := range latest {
+		name = append(name, n)
+	}
+	slices.SortFunc(name, func(a, b string) int {
+		if !latest[a].Equal(latest[b]) {
+			if latest[a].After(latest[b]) {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a, b)
+	})
+	for _, n := range name {
+		if len(out) >= limit {
+			break
+		}
+		out[n] = latest[n].Format(time.RFC3339)
+	}
+	return out
+}
+
+// ruleIndex maps app names to their rules, the last rule winning.
+func ruleIndex(rules []config.AppRule) map[string]config.AppRule {
+	out := make(map[string]config.AppRule, len(rules))
+	for _, r := range rules {
+		out[r.App] = r
+	}
+	return out
+}
+
+// ruleFor returns the configured rule for app.
+func ruleFor(rules []config.AppRule, app string) (config.AppRule, bool) {
+	for _, r := range rules {
+		if r.App == app {
+			return r, true
+		}
+	}
+	return config.AppRule{}, false
+}
+
+// displayName is the name an app uploads under: its configured name, else
+// the app's own name.
+func displayName(rule config.AppRule, app string) string {
+	if rule.DisplayName != "" {
+		return rule.DisplayName
+	}
+	return app
+}
+
 func stamp(t, fallback time.Time) string {
 	if t.IsZero() {
 		t = fallback
 	}
 	return t.Format(time.RFC3339)
-}
-
-// systemRoot returns the Windows directory, used to tell system apps apart
-// when uploading.
-func systemRoot() string {
-	root := strings.TrimSpace(os.Getenv("SystemRoot"))
-	if root == "" {
-		root = `C:\Windows`
-	}
-	return strings.TrimRight(root, `\/`)
-}
-
-// isSystemPath reports whether an executable lives under the Windows
-// directory, including the \SystemRoot and \Device\HarddiskVolumeN forms some
-// system processes report instead of a drive letter.
-func isSystemPath(root, exePath string) bool {
-	p := strings.ToLower(normalizeExePath(exePath))
-	if p == "" {
-		return false
-	}
-	if strings.HasPrefix(p, `\systemroot\`) {
-		return true
-	}
-	if strings.HasPrefix(p, `\device\harddiskvolume`) {
-		return strings.Contains(p, `\windows\`)
-	}
-	r := strings.ToLower(filepath.Clean(root))
-	return p == r || strings.HasPrefix(p, r+`\`)
-}
-
-func normalizeExePath(p string) string {
-	p = strings.TrimSpace(p)
-	p = strings.TrimPrefix(p, `\\?\`)
-	p = strings.TrimPrefix(p, `\??\`)
-	return p
 }

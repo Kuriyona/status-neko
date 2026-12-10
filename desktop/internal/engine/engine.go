@@ -35,12 +35,13 @@ type State struct {
 // Engine owns the collectors and the store. Its methods are
 // safe to call from the UI thread; long work runs in its own goroutines.
 type Engine struct {
-	cfgPath string
-	store   *store.Store
-	usage   *usage.Store
-	ctx     context.Context
-	cancel  context.CancelFunc
-	wg      sync.WaitGroup
+	cfgPath    string
+	store      *store.Store
+	usage      *usage.Store
+	mediaUsage *usage.Store
+	ctx        context.Context
+	cancel     context.CancelFunc
+	wg         sync.WaitGroup
 
 	mu         sync.Mutex
 	cfg        config.Config
@@ -54,13 +55,15 @@ type Engine struct {
 	fg    *collect.ForegroundCollector
 }
 
-// New prepares an engine. Call Start to begin collecting.
-func New(cfgPath string, cfg config.Config, st *store.Store, us *usage.Store) *Engine {
+// New prepares an engine. Call Start to begin collecting. mediaUsage tracks
+// apps seen publishing a media session; usage tracks foreground apps.
+func New(cfgPath string, cfg config.Config, st *store.Store, us, mediaUsage *usage.Store) *Engine {
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &Engine{
 		cfgPath:    cfgPath,
 		store:      st,
 		usage:      us,
+		mediaUsage: mediaUsage,
 		ctx:        ctx,
 		cancel:     cancel,
 		cfg:        cfg,
@@ -108,6 +111,9 @@ func (e *Engine) State() State { return e.snapshot() }
 
 // Usage returns a copy of the per-app last-used map.
 func (e *Engine) Usage() map[string]usage.Entry { return e.usage.Snapshot() }
+
+// MediaUsage returns a copy of the per-media-app last-used map.
+func (e *Engine) MediaUsage() map[string]usage.Entry { return e.mediaUsage.Snapshot() }
 
 // Config returns a copy of the current settings.
 func (e *Engine) Config() config.Config {
@@ -228,6 +234,12 @@ func (e *Engine) applyMedia(now time.Time, media *model.Media) {
 	e.state.MediaAt = now
 	e.mu.Unlock()
 
+	if media != nil && media.App != "" {
+		if err := e.mediaUsage.Touch(media.App, "", now); err != nil {
+			log.Printf("status-neko: media app usage: %v", err)
+		}
+	}
+
 	if event != nil {
 		e.record(model.Event{Kind: model.KindMedia, At: now, Media: event})
 	}
@@ -270,10 +282,15 @@ func (e *Engine) pruneLoop() {
 		} else if n > 0 {
 			log.Printf("status-neko: pruned %d old events", n)
 		}
-		if n, err := e.usage.Prune(cutoff); err != nil {
+		if n, err := e.usage.Prune(cutoff, keepConfigured(cfg.AppRules)); err != nil {
 			log.Printf("status-neko: prune app usage: %v", err)
 		} else if n > 0 {
 			log.Printf("status-neko: pruned %d expired apps", n)
+		}
+		if n, err := e.mediaUsage.Prune(cutoff, keepConfigured(cfg.MediaAppRules)); err != nil {
+			log.Printf("status-neko: prune media app usage: %v", err)
+		} else if n > 0 {
+			log.Printf("status-neko: pruned %d expired media apps", n)
 		}
 	}
 	prune()
@@ -287,6 +304,18 @@ func (e *Engine) pruneLoop() {
 			prune()
 		}
 	}
+}
+
+// keepConfigured returns a usage prune predicate that retains apps whose
+// rules are still configured.
+func keepConfigured(rules []config.AppRule) func(string) bool {
+	keep := make(map[string]bool, len(rules))
+	for _, r := range rules {
+		if r.Configured() {
+			keep[r.App] = true
+		}
+	}
+	return func(app string) bool { return keep[app] }
 }
 
 func (e *Engine) record(ev model.Event) {

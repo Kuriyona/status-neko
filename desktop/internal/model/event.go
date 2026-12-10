@@ -1,7 +1,10 @@
 // Package model defines the records status-neko collects.
 package model
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // Kind tells what an Event carries.
 type Kind string
@@ -52,4 +55,19 @@ type Media struct {
 	Artist string `json:"artist"`
 	Album  string `json:"album"`
 	Status string `json:"status"`
+}
+
+// MediaAppName shortens a Windows app user model ID to its last segment,
+// the readable default name for a media app.
+func MediaAppName(app string) string {
+	if app == "" {
+		return ""
+	}
+	if i := strings.LastIndexByte(app, '\\'); i >= 0 && i < len(app)-1 {
+		app = app[i+1:]
+	}
+	if i := strings.LastIndexByte(app, '!'); i >= 0 && i < len(app)-1 {
+		app = app[i+1:]
+	}
+	return app
 }

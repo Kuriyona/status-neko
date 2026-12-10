@@ -60,7 +60,11 @@ func main() {
 	if err != nil {
 		log.Printf("status-neko: app usage: %v; starting empty", err)
 	}
-	eng := engine.New(cfgPath, cfg, db, usageStore)
+	mediaUsageStore, err := usage.Load(filepath.Join(dataDir, "media-app-usage.json"))
+	if err != nil {
+		log.Printf("status-neko: media app usage: %v; starting empty", err)
+	}
+	eng := engine.New(cfgPath, cfg, db, usageStore, mediaUsageStore)
 	up := upload.New(eng, appVersion(), uploadConfig(cfg))
 
 	var (
@@ -122,6 +126,9 @@ func main() {
 			next.UploadEndpoints = p.endpointConfig()
 			next.CustomDeviceName = p.uploadName.Peek()
 			next.UploadIntervalSec = parseInterval(p.uploadSec.Peek(), next.UploadIntervalSec)
+			next.AppUploadLimit = parseInterval(p.appLimit.Peek(), next.AppUploadLimit)
+			next.AppRules = p.appRules()
+			next.MediaAppRules = p.mediaAppRules()
 			next.Normalize()
 			if next.UploadEnabled {
 				for _, e := range next.UploadEndpoints {
@@ -216,7 +223,10 @@ func main() {
 
 		eng.SetEmitter(func(st engine.State) {
 			if win != nil {
-				win.Update(func() { p.st.Set(st) })
+				win.Update(func() {
+					p.st.Set(st)
+					p.setUsage(eng.Usage(), eng.MediaUsage())
+				})
 			}
 			if item := collectItem; item != nil {
 				item.SetChecked(st.Collecting)
@@ -253,10 +263,13 @@ func uploadConfig(c config.Config) upload.Config {
 		endpoints = append(endpoints, upload.Endpoint{URL: e.URL, Token: e.Token})
 	}
 	return upload.Config{
-		Enabled:     c.UploadEnabled,
-		Endpoints:   endpoints,
-		IntervalSec: c.UploadIntervalSec,
-		CustomName:  c.CustomDeviceName,
+		Enabled:        c.UploadEnabled,
+		Endpoints:      endpoints,
+		IntervalSec:    c.UploadIntervalSec,
+		CustomName:     c.CustomDeviceName,
+		AppUploadLimit: c.AppUploadLimit,
+		AppRules:       c.AppRules,
+		MediaAppRules:  c.MediaAppRules,
 	}
 }
 

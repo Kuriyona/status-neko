@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"status-neko/internal/config"
 	"status-neko/internal/engine"
 	"status-neko/internal/model"
 	"status-neko/internal/usage"
@@ -27,12 +28,12 @@ func TestBuildRequest(t *testing.T) {
 			LastUsedAt: end,
 		},
 		"ApplicationFrameHost.exe": {
-			Path:       systemRoot() + `\System32\ApplicationFrameHost.exe`,
+			Path:       `C:\Windows\System32\ApplicationFrameHost.exe`,
 			LastUsedAt: now,
 		},
 	}
 
-	req := buildRequest(now, Config{CustomName: "书房主机"}, "DESKTOP-7QK2", "0.2.0", "windows-laptop", ModeMerge, st, apps)
+	req := buildRequest(now, Config{CustomName: "书房主机", AppRules: []config.AppRule{{App: "Code.exe", Enabled: true}}}, "DESKTOP-7QK2", "0.2.0", "windows-laptop", ModeMerge, st, apps)
 	if req.Platform != "windows-laptop" || req.DeviceName != "DESKTOP-7QK2" {
 		t.Fatalf("envelope = %+v", req)
 	}
@@ -40,7 +41,7 @@ func TestBuildRequest(t *testing.T) {
 		t.Fatalf("envelope = %+v", req)
 	}
 	if len(req.Payload.Apps) != 1 {
-		t.Fatalf("apps = %+v, want only the non-system app", req.Payload.Apps)
+		t.Fatalf("apps = %+v, want only the enabled app", req.Payload.Apps)
 	}
 	if got := req.Payload.Apps["Code.exe"]; got != end.Format(time.RFC3339) {
 		t.Fatalf("apps[Code.exe] = %q", got)
@@ -86,7 +87,12 @@ func TestBuildRequestCurrentApp(t *testing.T) {
 		"Terminal.exe": {Path: `C:\Users\Kuriy\AppData\Local\Terminal\Terminal.exe`},
 	}
 
-	req := buildRequest(now, Config{}, "host", "0.2.0", "windows-desktop", ModeMerge, st, apps)
+	cfg := Config{AppRules: []config.AppRule{
+		{App: "Code.exe", Enabled: true},
+		{App: "Spotify.exe", Enabled: true},
+		{App: "Terminal.exe", Enabled: true},
+	}}
+	req := buildRequest(now, cfg, "host", "0.2.0", "windows-desktop", ModeMerge, st, apps)
 	if got := req.Payload.Apps["Code.exe"]; got != now.Format(time.RFC3339) {
 		t.Fatalf("apps[Code.exe] = %q, want upload time %q", got, now.Format(time.RFC3339))
 	}
@@ -98,17 +104,92 @@ func TestBuildRequestCurrentApp(t *testing.T) {
 	}
 
 	// An app the local usage map has never seen is still reported as used now.
-	req = buildRequest(now, Config{}, "host", "0.2.0", "windows-desktop", ModeMerge, st, map[string]usage.Entry{})
+	req = buildRequest(now, cfg, "host", "0.2.0", "windows-desktop", ModeMerge, st, map[string]usage.Entry{})
 	if got := req.Payload.Apps["Code.exe"]; got != now.Format(time.RFC3339) {
 		t.Fatalf("apps[Code.exe] = %q, want upload time without a usage entry", got)
 	}
 
-	// A system app in the foreground stays out of the payload.
+	// An app with no rule is never uploaded, at the foreground or not.
 	st.Foreground = model.Foreground{App: "explorer.exe"}
-	st.ForegroundPath = systemRoot() + `\explorer.exe`
-	req = buildRequest(now, Config{}, "host", "0.2.0", "windows-desktop", ModeMerge, st, nil)
+	st.ForegroundPath = `C:\Windows\explorer.exe`
+	req = buildRequest(now, cfg, "host", "0.2.0", "windows-desktop", ModeMerge, st, nil)
 	if _, ok := req.Payload.Apps["explorer.exe"]; ok {
-		t.Fatalf("apps = %+v, want system app excluded", req.Payload.Apps)
+		t.Fatalf("apps = %+v, want unconfigured app excluded", req.Payload.Apps)
+	}
+}
+
+func TestBuildRequestDisplayNamesAndLimit(t *testing.T) {
+	now := time.Date(2026, 12, 10, 21, 30, 0, 0, time.FixedZone("CST", 8*3600))
+	apps := map[string]usage.Entry{
+		"Code.exe":    {LastUsedAt: now.Add(-time.Hour)},
+		"Cursor.exe":  {LastUsedAt: now.Add(-30 * time.Minute)},
+		"Spotify.exe": {LastUsedAt: now.Add(-10 * time.Minute)},
+		"game.exe":    {LastUsedAt: now.Add(-2 * time.Hour)},
+	}
+	cfg := Config{
+		AppUploadLimit: 2,
+		AppRules: []config.AppRule{
+			{App: "Code.exe", DisplayName: "编辑器", Enabled: true},
+			{App: "Cursor.exe", DisplayName: "编辑器", Enabled: true},
+			{App: "Spotify.exe", Enabled: true},
+			{App: "game.exe", DisplayName: "游戏", Enabled: false},
+		},
+	}
+	req := buildRequest(now, cfg, "host", "0.2.0", "windows-desktop", ModeMerge, engine.State{}, apps)
+	if len(req.Payload.Apps) != 2 {
+		t.Fatalf("apps = %+v, want limit 2", req.Payload.Apps)
+	}
+	// Same display name is one app, at the newer use; Spotify is newer than
+	// the merged 编辑器 entry and takes the other slot.
+	if got := req.Payload.Apps["编辑器"]; got != now.Add(-30*time.Minute).Format(time.RFC3339) {
+		t.Fatalf("apps[编辑器] = %q", got)
+	}
+	if got := req.Payload.Apps["Spotify.exe"]; got != now.Add(-10*time.Minute).Format(time.RFC3339) {
+		t.Fatalf("apps[Spotify.exe] = %q", got)
+	}
+	if _, ok := req.Payload.Apps["游戏"]; ok {
+		t.Fatalf("disabled app uploaded: %+v", req.Payload.Apps)
+	}
+}
+
+func TestBuildRequestDefaultLimit(t *testing.T) {
+	now := time.Now()
+	names := []string{"a.exe", "b.exe", "c.exe", "d.exe", "e.exe", "f.exe"}
+	apps := make(map[string]usage.Entry, len(names))
+	rules := make([]config.AppRule, 0, len(names))
+	for i, name := range names {
+		apps[name] = usage.Entry{LastUsedAt: now.Add(time.Duration(i) * time.Minute)}
+		rules = append(rules, config.AppRule{App: name, Enabled: true})
+	}
+	req := buildRequest(now, Config{AppRules: rules}, "host", "0.2.0", "windows-desktop", ModeMerge, engine.State{}, apps)
+	if len(req.Payload.Apps) != 5 {
+		t.Fatalf("apps = %+v, want default limit 5", req.Payload.Apps)
+	}
+}
+
+func TestBuildRequestMediaRule(t *testing.T) {
+	now := time.Date(2026, 12, 10, 21, 30, 0, 0, time.FixedZone("CST", 8*3600))
+	const aumid = "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"
+	st := engine.State{
+		HasMedia: true,
+		Media:    model.Media{App: aumid, Title: "夜に駆ける", Status: "playing"},
+		MediaAt:  now,
+	}
+	req := buildRequest(now, Config{}, "host", "0.2.0", "windows-desktop", ModeMerge, st, nil)
+	if req.Payload.Media != nil {
+		t.Fatalf("media = %+v, want nil for an unconfigured app", req.Payload.Media)
+	}
+
+	cfg := Config{MediaAppRules: []config.AppRule{{App: aumid, Enabled: true}}}
+	req = buildRequest(now, cfg, "host", "0.2.0", "windows-desktop", ModeMerge, st, nil)
+	if req.Payload.Media == nil || req.Payload.Media.App != "Spotify" {
+		t.Fatalf("media = %+v, want default media name", req.Payload.Media)
+	}
+
+	cfg.MediaAppRules[0].DisplayName = "音乐"
+	req = buildRequest(now, cfg, "host", "0.2.0", "windows-desktop", ModeMerge, st, nil)
+	if req.Payload.Media == nil || req.Payload.Media.App != "音乐" {
+		t.Fatalf("media = %+v, want configured display name", req.Payload.Media)
 	}
 }
 
@@ -126,28 +207,6 @@ func TestBuildRequestOverwrite(t *testing.T) {
 	}
 	if req.Payload.Media != nil || req.Payload.Resource == nil {
 		t.Fatalf("payload = %+v", req.Payload)
-	}
-}
-
-func TestIsSystemPath(t *testing.T) {
-	root := `C:\Windows`
-	cases := []struct {
-		path string
-		want bool
-	}{
-		{`C:\Windows\System32\svchost.exe`, true},
-		{`c:\windows\explorer.exe`, true},
-		{`\SystemRoot\System32\csrss.exe`, true},
-		{`\Device\HarddiskVolume2\Windows\System32\smss.exe`, true},
-		{`\\?\C:\Windows\System32\cmd.exe`, true},
-		{`C:\Program Files\App\app.exe`, false},
-		{`C:\WindowsApps\foo.exe`, false},
-		{``, false},
-	}
-	for _, c := range cases {
-		if got := isSystemPath(root, c.path); got != c.want {
-			t.Errorf("isSystemPath(%q) = %v, want %v", c.path, got, c.want)
-		}
 	}
 }
 

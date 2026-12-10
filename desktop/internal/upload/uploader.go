@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"status-neko/internal/config"
 	"status-neko/internal/engine"
 )
 
@@ -40,10 +41,13 @@ type Endpoint struct {
 
 // Config is the upload subset of the app settings.
 type Config struct {
-	Enabled     bool
-	Endpoints   []Endpoint
-	IntervalSec int
-	CustomName  string
+	Enabled        bool
+	Endpoints      []Endpoint
+	IntervalSec    int
+	CustomName     string
+	AppUploadLimit int
+	AppRules       []config.AppRule
+	MediaAppRules  []config.AppRule
 }
 
 // Status is what the panel shows about the uploader.

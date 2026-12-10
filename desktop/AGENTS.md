@@ -23,12 +23,13 @@ Windows 后台状态采集器：SMTC 媒体、资源占用、前台应用区间�
 | 路径 | 职责 |
 | --- | --- |
 | `main.go` | 启动装配：单实例锁、托盘、窗口、开机自启、退出时停止 engine |
-| `panel.go` | MyGo 面板视图与信号；`panel_test.go` 用 `ui.NewTester` 驱动 |
+| `panel.go` | MyGo 面板视图与信号：状态 / 应用 / 媒体应用 / 设置四页；`panel_test.go` 用 `ui.NewTester` 驱动 |
 | `internal/model` | 事件类型：`resource` / `foreground` / `media` |
-| `internal/config` | `config.json` 读写、默认值、区间钳制 |
+| `internal/config` | `config.json` 读写、默认值、区间钳制、应用 / 媒体应用规则 |
 | `internal/store` | bbolt 事件日志、`lastSeq`、按保留天数清理、按 `seq` 读取增量 |
+| `internal/usage` | 应用 / 媒体应用最后使用时间（各一个 JSON 文件），支持按保留天数清理并保留已配置应用 |
 | `internal/collect` | `resource.go`（gopsutil + GPU 计数器）、`foreground_windows.go`、`media_windows.go`（自实现 WinRT/SMTC） |
-| `internal/upload` | 请求构造、`POST /status/v1`、`X-Auth-Token`、上传游标、设备类型判断 |
+| `internal/upload` | 请求构造、`POST /status/v1`、`X-Auth-Token`、设备类型判断 |
 | `internal/engine` | 采样、前台轮询、媒体状态、清理、状态快照 |
 
 ## 不变量
@@ -42,8 +43,10 @@ Windows 后台状态采集器：SMTC 媒体、资源占用、前台应用区间�
 - 配置原子写入且权限 0600。
 - 关闭窗口只隐藏，退出仅来自托盘或系统；`OnBeforeQuit` 中先停止 uploader 与 `engine`，再关库。
 - 上传默认关闭；token 只放 `config.json`（0600），不写日志、不进 URL。
-- 上传游标 `upload-state.json` 只在成功响应后推进；失败重发依赖服务端按时间戳与键去重。
-- `apps` 中当前前台应用按上传时刻记为刚使用；即使本地 usage 尚无该应用也会包含。
+- 应用与媒体应用各有一个独立列表，每项默认关闭；启用或设置显示名称后规则长期保留，未配置应用随本地使用记录按保留天数清理。
+- 上传 `apps` 只含已启用应用中的最近 n 个，键为显示名称；显示名称相同的应用合并为一项，取最新使用时间。
+- 媒体只在当前媒体应用已启用时上传，`media.app` 为显示名称。
+- `apps` 中当前前台应用按上传时刻记为刚使用；即使本地 usage 尚无该应用，只要已启用也会包含。
 - 上传地址接受 http/https；平台字段区分 `windows-desktop` / `windows-laptop`。
 
 ## 注意
