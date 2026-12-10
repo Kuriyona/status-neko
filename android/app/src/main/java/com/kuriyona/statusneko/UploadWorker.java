@@ -19,12 +19,11 @@ public class UploadWorker extends Worker {
         if (!UploadConfig.isEnabled(context)) {
             return Result.success();
         }
-        Uploader.Result result = Uploader.upload(context);
+        Uploader.Result result = Uploader.upload(context,
+                Uploader.MODE_MERGE, Uploader.SCOPE_INCREMENTAL, Uploader.TRIGGER_AUTO);
         if (result.ok) {
-            UploadConfig.recordSuccess(context, System.currentTimeMillis());
             return Result.success();
         }
-        UploadConfig.recordError(context, result.message);
         if (result.retryable && getRunAttemptCount() < 5) {
             return Result.retry();
         }

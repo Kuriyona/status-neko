@@ -17,11 +17,16 @@ public final class UploadConfig {
     private static final String KEY_ENABLED = "enabled";
     private static final String KEY_ENDPOINTS = "endpoints";
     private static final String KEY_CUSTOM_NAME = "customName";
+    private static final String KEY_INTERVAL = "intervalMinutes";
     private static final String KEY_LAST_SUCCESS = "lastSuccessAt";
     private static final String KEY_LAST_ERROR = "lastError";
     // Written by earlier versions; read once and migrated on the next save.
     private static final String KEY_LEGACY_URL = "url";
     private static final String KEY_LEGACY_TOKEN = "token";
+
+    public static final int DEFAULT_INTERVAL_MINUTES = 15;
+    public static final int MIN_INTERVAL_MINUTES = 15;
+    public static final int MAX_INTERVAL_MINUTES = 1440;
 
     private UploadConfig() {
     }
@@ -48,8 +53,13 @@ public final class UploadConfig {
                 .getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
+    /** Whether periodic uploads run. Manual uploads are independent of it. */
     public static boolean isEnabled(Context context) {
         return prefs(context).getBoolean(KEY_ENABLED, false);
+    }
+
+    public static void setEnabled(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean(KEY_ENABLED, enabled).apply();
     }
 
     /** Returns the saved endpoints, migrating the old single address. */
@@ -96,20 +106,7 @@ public final class UploadConfig {
         return out;
     }
 
-    public static String customName(Context context) {
-        return prefs(context).getString(KEY_CUSTOM_NAME, "");
-    }
-
-    public static long lastSuccessAt(Context context) {
-        return prefs(context).getLong(KEY_LAST_SUCCESS, 0);
-    }
-
-    public static String lastError(Context context) {
-        return prefs(context).getString(KEY_LAST_ERROR, "");
-    }
-
-    public static void save(Context context, boolean enabled, List<Endpoint> endpoints,
-                            String customName) {
+    public static void saveEndpoints(Context context, List<Endpoint> endpoints) {
         JSONArray array = new JSONArray();
         for (Endpoint endpoint : endpoints) {
             JSONObject item = new JSONObject();
@@ -123,12 +120,40 @@ public final class UploadConfig {
             array.put(item);
         }
         prefs(context).edit()
-                .putBoolean(KEY_ENABLED, enabled)
                 .putString(KEY_ENDPOINTS, array.toString())
-                .putString(KEY_CUSTOM_NAME, customName == null ? "" : customName.trim())
                 .remove(KEY_LEGACY_URL)
                 .remove(KEY_LEGACY_TOKEN)
                 .apply();
+    }
+
+    public static String customName(Context context) {
+        return prefs(context).getString(KEY_CUSTOM_NAME, "");
+    }
+
+    public static void setCustomName(Context context, String name) {
+        prefs(context).edit()
+                .putString(KEY_CUSTOM_NAME, name == null ? "" : name.trim())
+                .apply();
+    }
+
+    public static int intervalMinutes(Context context) {
+        return clampInterval(prefs(context).getInt(KEY_INTERVAL, DEFAULT_INTERVAL_MINUTES));
+    }
+
+    public static void setIntervalMinutes(Context context, int minutes) {
+        prefs(context).edit().putInt(KEY_INTERVAL, clampInterval(minutes)).apply();
+    }
+
+    public static int clampInterval(int minutes) {
+        return Math.max(MIN_INTERVAL_MINUTES, Math.min(MAX_INTERVAL_MINUTES, minutes));
+    }
+
+    public static long lastSuccessAt(Context context) {
+        return prefs(context).getLong(KEY_LAST_SUCCESS, 0);
+    }
+
+    public static String lastError(Context context) {
+        return prefs(context).getString(KEY_LAST_ERROR, "");
     }
 
     public static void recordSuccess(Context context, long at) {

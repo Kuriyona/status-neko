@@ -19,8 +19,8 @@ android {
         applicationId = "com.kuriyona.statusneko"
         minSdk = 26
         targetSdk = 37
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
     }
 
     compileOptions {
@@ -77,6 +77,8 @@ tasks.matching { it.name == "assembleRelease" }.configureEach {
 }
 
 dependencies {
+    implementation("androidx.activity:activity:1.10.1")
+    implementation("androidx.health.connect:connect-client:1.1.0")
     implementation("androidx.work:work-runtime:2.12.0")
     implementation("com.google.android.material:material:1.13.0")
 }

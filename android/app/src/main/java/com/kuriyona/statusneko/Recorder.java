@@ -1,11 +1,13 @@
 package com.kuriyona.statusneko;
 
 import android.app.AppOpsManager;
+import android.app.NotificationManager;
 import android.app.usage.UsageEvents;
 import android.app.usage.UsageStatsManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.media.AudioManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -16,7 +18,7 @@ import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.List;
 
-/** Reads battery, network type and per-day screen-on time. */
+/** Reads battery, network, ringer / DND state and per-day screen-on time. */
 public final class Recorder {
 
     private Recorder() {
@@ -26,26 +28,23 @@ public final class Recorder {
         public final int batteryPercent;
         public final boolean charging;
         public final String network;
+        public final String ringMode;
+        public final boolean doNotDisturb;
 
-        Status(int batteryPercent, boolean charging, String network) {
+        Status(int batteryPercent, boolean charging, String network,
+               String ringMode, boolean doNotDisturb) {
             this.batteryPercent = batteryPercent;
             this.charging = charging;
             this.network = network;
+            this.ringMode = ringMode;
+            this.doNotDisturb = doNotDisturb;
         }
     }
 
     public static Status read(Context context) {
         int[] battery = batteryStatus(context);
-        return new Status(battery[0], battery[1] == 1, networkType(context));
-    }
-
-    public static LogStore.Entry record(Context context) {
-        Status status = read(context);
-        LogStore.Entry entry = new LogStore.Entry(
-                System.currentTimeMillis(),
-                status.batteryPercent, status.charging, status.network);
-        LogStore.append(context, entry);
-        return entry;
+        return new Status(battery[0], battery[1] == 1, networkType(context),
+                ringMode(context), doNotDisturb(context));
     }
 
     /** @return {percent, charging ? 1 : 0} */
@@ -118,6 +117,42 @@ public final class Recorder {
             default:
                 return "未知";
         }
+    }
+
+    /** Stable code for uploads: ring / vibrate / silent. */
+    public static String ringMode(Context context) {
+        AudioManager manager = context.getSystemService(AudioManager.class);
+        if (manager == null) {
+            return "ring";
+        }
+        switch (manager.getRingerMode()) {
+            case AudioManager.RINGER_MODE_SILENT:
+                return "silent";
+            case AudioManager.RINGER_MODE_VIBRATE:
+                return "vibrate";
+            default:
+                return "ring";
+        }
+    }
+
+    public static String ringModeLabel(String code) {
+        switch (code) {
+            case "silent":
+                return "静音";
+            case "vibrate":
+                return "震动";
+            default:
+                return "响铃";
+        }
+    }
+
+    public static boolean doNotDisturb(Context context) {
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        if (manager == null) {
+            return false;
+        }
+        return manager.getCurrentInterruptionFilter()
+                != NotificationManager.INTERRUPTION_FILTER_ALL;
     }
 
     public static boolean hasUsageAccess(Context context) {

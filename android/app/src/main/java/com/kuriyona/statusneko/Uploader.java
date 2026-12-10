@@ -18,12 +18,20 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
 /** Builds and POSTs the status payload. Runs off the main thread. */
 public final class Uploader {
+
+    public static final String MODE_MERGE = "merge";
+    public static final String MODE_OVERWRITE = "overwrite";
+    public static final String SCOPE_INCREMENTAL = "incremental";
+    public static final String SCOPE_SEVEN_DAYS = "sevenDays";
+    public static final String TRIGGER_MANUAL = "manual";
+    public static final String TRIGGER_AUTO = "auto";
 
     private static final String CLIENT = "status-neko-android";
     private static final int SCHEMA_VERSION = 1;
@@ -53,28 +61,50 @@ public final class Uploader {
         }
     }
 
-    public static Result upload(Context context) {
-        return upload(context, "merge");
-    }
+    /**
+     * Uploads once to every enabled endpoint and records the attempt in the one-day history.
+     *
+     * @param mode    {@link #MODE_MERGE} or {@link #MODE_OVERWRITE}
+     * @param scope   {@link #SCOPE_INCREMENTAL} or {@link #SCOPE_SEVEN_DAYS}; overwrite always
+     *                sends seven days
+     * @param trigger {@link #TRIGGER_MANUAL} or {@link #TRIGGER_AUTO}
+     */
+    public static Result upload(Context context, String mode, String scope, String trigger) {
+        String normalizedMode = MODE_OVERWRITE.equals(mode) ? MODE_OVERWRITE : MODE_MERGE;
+        String normalizedScope = SCOPE_INCREMENTAL.equals(scope)
+                && MODE_MERGE.equals(normalizedMode) ? SCOPE_INCREMENTAL : SCOPE_SEVEN_DAYS;
 
-    public static Result upload(Context context, String mode) {
-        List<UploadConfig.Endpoint> endpoints = UploadConfig.enabledEndpoints(context);
-        if (endpoints.isEmpty()) {
-            return Result.failure("未启用任何上传端点", false);
-        }
-        byte[] body;
+        String body = null;
+        Result result;
         try {
-            body = buildBody(context, mode).toString().getBytes(StandardCharsets.UTF_8);
-        } catch (JSONException e) {
-            return Result.failure("构造请求失败：" + e.getMessage(), false);
-        }
-        for (UploadConfig.Endpoint endpoint : endpoints) {
-            Result result = post(context, endpoint, body);
-            if (!result.ok) {
-                return result;
+            List<UploadConfig.Endpoint> endpoints = UploadConfig.enabledEndpoints(context);
+            if (endpoints.isEmpty()) {
+                result = Result.failure("未启用任何上传端点", false);
+            } else {
+                body = buildBody(context, normalizedMode, normalizedScope).toString();
+                byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+                result = Result.success();
+                for (UploadConfig.Endpoint endpoint : endpoints) {
+                    result = post(context, endpoint, bytes);
+                    if (!result.ok) {
+                        break;
+                    }
+                }
             }
+        } catch (JSONException e) {
+            result = Result.failure("构造请求失败：" + e.getMessage(), false);
         }
-        return Result.success();
+
+        long now = System.currentTimeMillis();
+        if (result.ok) {
+            UploadConfig.recordSuccess(context, now);
+        } else {
+            UploadConfig.recordError(context, result.message);
+        }
+        UploadLogStore.append(context, new UploadLogStore.Entry(
+                now, trigger, normalizedMode, normalizedScope,
+                result.ok, result.message, body));
+        return result;
     }
 
     private static Result post(Context context, UploadConfig.Endpoint endpoint, byte[] body) {
@@ -125,7 +155,7 @@ public final class Uploader {
         }
     }
 
-    private static JSONObject buildBody(Context context, String mode)
+    private static JSONObject buildBody(Context context, String mode, String scope)
             throws JSONException {
         JSONObject body = new JSONObject();
         body.put("schemaVersion", SCHEMA_VERSION);
@@ -139,12 +169,12 @@ public final class Uploader {
             body.put("customName", customName);
         }
         body.put("sentAt", OffsetDateTime.now().format(TIME_FORMAT));
-        body.put("mode", "overwrite".equals(mode) ? "overwrite" : "merge");
-        body.put("payload", buildPayload(context));
+        body.put("mode", mode);
+        body.put("payload", buildPayload(context, scope));
         return body;
     }
 
-    private static JSONObject buildPayload(Context context) throws JSONException {
+    private static JSONObject buildPayload(Context context, String scope) throws JSONException {
         JSONObject payload = new JSONObject();
 
         int[] battery = Recorder.batteryStatus(context);
@@ -157,14 +187,35 @@ public final class Uploader {
         network.put("type", Recorder.networkTypeCode(context));
         payload.put("network", network);
 
+        JSONObject audio = new JSONObject();
+        audio.put("ringMode", Recorder.ringMode(context));
+        audio.put("doNotDisturb", Recorder.doNotDisturb(context));
+        payload.put("audio", audio);
+
         if (!Recorder.hasUsageAccess(context)) {
             payload.put("screenUsage", JSONObject.NULL);
         } else {
+            long since = 0;
+            if (SCOPE_INCREMENTAL.equals(scope)) {
+                since = UploadConfig.lastSuccessAt(context);
+                if (since > 0) {
+                    Calendar cal = Calendar.getInstance();
+                    cal.setTimeInMillis(since);
+                    cal.set(Calendar.HOUR_OF_DAY, 0);
+                    cal.set(Calendar.MINUTE, 0);
+                    cal.set(Calendar.SECOND, 0);
+                    cal.set(Calendar.MILLISECOND, 0);
+                    since = cal.getTimeInMillis();
+                }
+            }
             List<Recorder.DailyScreen> days = Recorder.weeklyScreenTime(context);
             JSONArray usage = new JSONArray();
             SimpleDateFormat dateFormat =
                     new SimpleDateFormat("yyyy-MM-dd", Locale.US);
             for (Recorder.DailyScreen day : days) {
+                if (day.dayStart < since) {
+                    continue;
+                }
                 JSONObject item = new JSONObject();
                 item.put("date", dateFormat.format(new Date(day.dayStart)));
                 item.put("screenOnSec",
@@ -173,6 +224,11 @@ public final class Uploader {
             }
             payload.put("screenUsage", usage);
         }
+
+        JSONObject health = HealthReader.uploadJson(context);
+        if (health != null) {
+            payload.put("health", health);
+        }
         return payload;
     }
 
@@ -180,9 +236,9 @@ public final class Uploader {
         try {
             String version = context.getPackageManager()
                     .getPackageInfo(context.getPackageName(), 0).versionName;
-            return version == null || version.isEmpty() ? "0.2.0" : version;
+            return version == null || version.isEmpty() ? "0.0.0" : version;
         } catch (PackageManager.NameNotFoundException e) {
-            return "0.2.0";
+            return "0.0.0";
         }
     }
 
