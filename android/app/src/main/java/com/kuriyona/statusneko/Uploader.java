@@ -161,7 +161,7 @@ public final class Uploader {
         body.put("schemaVersion", SCHEMA_VERSION);
         body.put("client", CLIENT);
         body.put("version", versionName(context));
-        body.put("platform", "android");
+        body.put("platform", Recorder.platform(context));
         body.put("deviceName", Build.MODEL == null || Build.MODEL.isEmpty()
                 ? "android" : Build.MODEL);
         String customName = UploadConfig.customName(context).trim();

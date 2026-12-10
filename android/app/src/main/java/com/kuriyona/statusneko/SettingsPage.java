@@ -7,6 +7,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -23,6 +25,11 @@ final class SettingsPage {
     private final LinearLayout endpointList;
     private final EditText customName;
     private final EditText interval;
+    private final RadioGroup deviceClassGroup;
+    private final RadioButton deviceClassAuto;
+    private final RadioButton deviceClassPhone;
+    private final RadioButton deviceClassTablet;
+    private boolean syncingDeviceClass;
     private List<UploadConfig.Endpoint> endpoints;
 
     SettingsPage(MainActivity host) {
@@ -65,6 +72,45 @@ final class SettingsPage {
         });
         endpointCard.addView(saveName, Ui.topSpacing(host));
 
+        TextView classLabel = Ui.text(host, "设备类别",
+                com.google.android.material.R.style.TextAppearance_Material3_BodyLarge);
+        classLabel.setPadding(0, Ui.dp(host, 16), 0, 0);
+        endpointCard.addView(classLabel);
+        TextView classHint = Ui.muted(host, "自动：按窗口大小类判断，Medium 及以上为平板",
+                com.google.android.material.R.style.TextAppearance_Material3_BodySmall);
+        classHint.setPadding(0, Ui.dp(host, 2), 0, Ui.dp(host, 4));
+        endpointCard.addView(classHint);
+
+        deviceClassAuto = new RadioButton(host);
+        deviceClassAuto.setText("自动");
+        deviceClassAuto.setId(View.generateViewId());
+        deviceClassPhone = new RadioButton(host);
+        deviceClassPhone.setText("手机");
+        deviceClassPhone.setId(View.generateViewId());
+        deviceClassTablet = new RadioButton(host);
+        deviceClassTablet.setText("平板");
+        deviceClassTablet.setId(View.generateViewId());
+
+        deviceClassGroup = new RadioGroup(host);
+        deviceClassGroup.setOrientation(RadioGroup.HORIZONTAL);
+        deviceClassGroup.addView(deviceClassAuto);
+        deviceClassGroup.addView(deviceClassPhone);
+        deviceClassGroup.addView(deviceClassTablet);
+        deviceClassGroup.setOnCheckedChangeListener((group, checkedId) -> {
+            if (syncingDeviceClass) {
+                return;
+            }
+            String value = "auto";
+            if (checkedId == deviceClassPhone.getId()) {
+                value = "phone";
+            } else if (checkedId == deviceClassTablet.getId()) {
+                value = "tablet";
+            }
+            UploadConfig.setDeviceClass(host, value);
+            host.onSettingsChanged();
+        });
+        endpointCard.addView(deviceClassGroup);
+
         LinearLayout intervalCard = Ui.card(host, root);
         Ui.sectionTitle(host, intervalCard, "上传间隔",
                 "自动上传的最小间隔受 WorkManager 限制，最短 15 分钟");
@@ -88,6 +134,16 @@ final class SettingsPage {
         renderEndpoints();
         customName.setText(UploadConfig.customName(host));
         interval.setText(String.valueOf(UploadConfig.intervalMinutes(host)));
+        syncingDeviceClass = true;
+        String deviceClass = UploadConfig.deviceClass(host);
+        if ("phone".equals(deviceClass)) {
+            deviceClassPhone.setChecked(true);
+        } else if ("tablet".equals(deviceClass)) {
+            deviceClassTablet.setChecked(true);
+        } else {
+            deviceClassAuto.setChecked(true);
+        }
+        syncingDeviceClass = false;
     }
 
     private void renderEndpoints() {

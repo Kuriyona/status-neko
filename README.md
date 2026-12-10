@@ -1,11 +1,11 @@
 # Status Neko
 
-跨平台的本地状态采集工具集，当前版本 **0.2.0**。默认只把数据保存在设备本地；可选择上传到自建接口，契约见 [API.md](API.md)。
+跨平台的本地状态采集工具集，当前版本 **0.4.0**。默认只把数据保存在设备本地；可选择上传到自建接口，契约见 [API.md](API.md)。
 
 | 组件 | 平台 | 技术栈 | 采集内容 |
 | --- | --- | --- | --- |
 | [`desktop/`](desktop/) | Windows 10+ | Go 1.27 + [MyGo](https://mygo.run) 原生 UI | SMTC 媒体播放、CPU / 内存 / GPU、前台应用使用区间 |
-| [`android/`](android/) | Android 8.0+（API 26） | Java + Material 3 + WorkManager | 电量、网络类型、屏幕使用时间、历史记录 |
+| [`android/`](android/) | Android 8.0+（API 26） | Java + Material 3 + WorkManager | 电量、网络、声音模式、免打扰、屏幕使用时间、Health Connect 健康数据、上传历史 |
 
 ## 仓库结构
 
@@ -57,11 +57,11 @@ cd android
 ./gradlew :app:assembleDebug    # Windows 上用 gradlew.bat
 ```
 
-安装后可执行 `./gradlew :app:installDebug` 装到已连接的设备。屏幕使用时间需要手动授予「使用情况访问」权限。详见 [android/README.md](android/README.md)。
+安装后可执行 `./gradlew :app:installDebug` 装到已连接的设备。屏幕使用时间需要手动授予「使用情况访问」权限；心率、步数与睡眠需要 Health Connect 授权。详见 [android/README.md](android/README.md)。
 
 ## 版本
 
-当前为 `0.2.0`，两个组件的版本号需要同步维护：
+当前为 `0.4.0`，两个组件的版本号需要同步维护：
 
 - 桌面端：`desktop/mygo.json` 的 `version`
 - Android：`android/app/build.gradle.kts` 的 `versionName`（`versionCode` 为单调递增整数）

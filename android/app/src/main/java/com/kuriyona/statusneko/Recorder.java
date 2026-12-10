@@ -7,12 +7,18 @@ import android.app.usage.UsageStatsManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.graphics.Rect;
 import android.media.AudioManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.os.BatteryManager;
+import android.os.Build;
 import android.os.Process;
+import android.util.DisplayMetrics;
+import android.view.WindowManager;
+
+import androidx.window.core.layout.WindowSizeClass;
 
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -45,6 +51,44 @@ public final class Recorder {
         int[] battery = batteryStatus(context);
         return new Status(battery[0], battery[1] == 1, networkType(context),
                 ringMode(context), doNotDisturb(context));
+    }
+
+    /** Tablet threshold: WindowSizeClass width Medium and above. */
+    private static final int TABLET_MIN_WIDTH_DP = WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND;
+
+    /** Upload platform key: android-phone or android-tablet; user setting overrides detection. */
+    public static String platform(Context context) {
+        String override = UploadConfig.deviceClass(context);
+        if ("phone".equals(override) || "tablet".equals(override)) {
+            return "android-" + override;
+        }
+        return detectPlatform(context);
+    }
+
+    private static String detectPlatform(Context context) {
+        DisplayMetrics metrics = context.getResources().getDisplayMetrics();
+        float density = metrics.density > 0 ? metrics.density : 1f;
+        float widthDp = 0f;
+        float heightDp = 0f;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                WindowManager manager = context.getSystemService(WindowManager.class);
+                if (manager != null) {
+                    Rect bounds = manager.getMaximumWindowMetrics().getBounds();
+                    widthDp = bounds.width() / density;
+                    heightDp = bounds.height() / density;
+                }
+            } catch (RuntimeException ignored) {
+                // fall back to display metrics
+            }
+        }
+        if (widthDp <= 0f || heightDp <= 0f) {
+            widthDp = metrics.widthPixels / density;
+            heightDp = metrics.heightPixels / density;
+        }
+        WindowSizeClass sizeClass = new WindowSizeClass(widthDp, heightDp);
+        return sizeClass.isWidthAtLeastBreakpoint(TABLET_MIN_WIDTH_DP)
+                ? "android-tablet" : "android-phone";
     }
 
     /** @return {percent, charging ? 1 : 0} */

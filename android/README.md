@@ -4,11 +4,15 @@ Android 端的本地状态记录器。界面用原生 View + Material 3 构建�
 
 ## 功能
 
-- **实时数据**：读取当前电量、充电状态与网络类型（Wi-Fi / 移动网络 / 以太网 / VPN 等），前台每 2 秒刷新。
+三个页面（底部导航）：
+
+- **首页**：上传端点开关、自动上传开关、立即上传（增量 / 最近 7 天）与覆盖上传；电量、网络、响铃 / 静音 / 震动、免打扰每 1 秒刷新；最近 7 天屏幕时间；来自 Health Connect 的最新心率、今日步数与最近睡眠。
+- **记录**：每次上传的历史，最多保留 24 小时；显示时间、手动 / 自动、增量 / 7 天 / 覆盖，点开可查看当时发送的请求体。
+- **设置**：上传端点（地址 + `X-Auth-Token`）、自定义设备名、设备类别（自动 / 手机 / 平板）、自动上传间隔（15–1440 分钟）。
+
 - **屏幕时间**：通过 `UsageStatsManager` 统计最近 7 天每天设备亮屏总时长，只包括亮屏时长，不记录应用明细。
-- **自动记录**：可选的 WorkManager 周期任务，每 15 分钟把电量与网络状态写入本地历史。
-- **历史记录**：最近 200 条记录保存在 `SharedPreferences`，界面显示最近 50 条，可清空。
-- **可选上传**：配置地址与 `X-Auth-Token` 后，每 15 分钟上传电量、网络与 7 天屏幕时间；默认关闭。契约见 [API.md](../API.md)。
+- **健康数据**：通过 Health Connect 读取心率、步数与睡眠，可单独授权；未授权时不上传健康数据。
+- **可选上传**：默认关闭，启用后按配置的间隔上传；契约见 [API.md](../API.md)。
 
 ## 构建
 
@@ -54,22 +58,29 @@ keytool -genkeypair -keystore release.jks -alias status-neko \
 | `ACCESS_NETWORK_STATE` | 判断当前网络类型 |
 | `INTERNET` | 启用上传后访问用户配置的接口 |
 | `PACKAGE_USAGE_STATS` | 读取屏幕使用事件（需用户在系统设置中手动授予「使用情况访问」） |
+| `health.READ_HEART_RATE` / `READ_STEPS` / `READ_SLEEP` | 读取 Health Connect 中的心率、步数与睡眠 |
+| `health.READ_HEALTH_DATA_IN_BACKGROUND` | 自动上传在后台读取健康数据 |
 
-未授予使用情况访问时，屏幕时间区域会显示提示并提供跳转入口，其余功能正常。
+未授予使用情况访问时，屏幕时间区域会显示提示并提供跳转入口，其余功能正常。健康数据未授权时只影响健康卡片与上传中的 `health` 字段。
 
 ## 结构
 
 | 路径 | 职责 |
 | --- | --- |
-| `app/src/main/java/com/kuriyona/statusneko/MainActivity.java` | 界面与刷新调度 |
-| `.../Recorder.java` | 电量、网络、屏幕时间读取 |
-| `.../LogStore.java` | 历史记录持久化（SharedPreferences，上限 200 条） |
-| `.../Scheduler.java` | 15 分钟周期任务与上传任务开关 |
-| `.../LogWorker.java` | 周期任务的 Worker 入口 |
+| `app/src/main/java/com/kuriyona/statusneko/MainActivity.java` | 底部导航、页面切换、定时刷新与上传 / 健康授权入口 |
+| `.../HomePage.java` | 首页：上传开关、实时数据、屏幕时间、健康数据 |
+| `.../RecordsPage.java` | 记录页：一天内的上传历史与请求体查看 |
+| `.../SettingsPage.java` | 设置页：端点、设备名、设备类别与上传间隔 |
+| `.../Ui.java` | 共用 View 构建片段（卡片、输入框、按钮） |
+| `.../Recorder.java` | 电量、网络、声音模式、免打扰、屏幕时间读取 |
+| `.../HealthReader.java` | Health Connect 授权状态与心率 / 步数 / 睡眠读取 |
+| `.../UploadLogStore.java` | 上传历史持久化（SharedPreferences `upload_logs`，保留 24 小时） |
+| `.../Scheduler.java` | 可配置间隔的周期上传任务 |
 | `.../UploadConfig.java` | 上传设置与最近结果（SharedPreferences `upload`） |
-| `.../Uploader.java` | 构造并发送上传请求 |
-| `.../UploadWorker.java` | 周期 / 一次性上传 Worker |
-| `app/src/main/res/` | 主题与字符串（`values-v31` 使用动态取色） |
+| `.../Uploader.java` | 构造并发送上传请求，按增量 / 7 天 / 覆盖组织载荷 |
+| `.../UploadWorker.java` | 周期上传 Worker |
+| `.../HealthPermissionRationaleActivity.java` | Health Connect 权限说明页 |
+| `app/src/main/res/` | 主题、字符串与底部导航图标（`values-v31` 使用动态取色） |
 
 ## 版本
 

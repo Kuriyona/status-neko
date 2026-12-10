@@ -18,6 +18,7 @@ public final class UploadConfig {
     private static final String KEY_ENDPOINTS = "endpoints";
     private static final String KEY_CUSTOM_NAME = "customName";
     private static final String KEY_INTERVAL = "intervalMinutes";
+    private static final String KEY_DEVICE_CLASS = "deviceClass";
     private static final String KEY_LAST_SUCCESS = "lastSuccessAt";
     private static final String KEY_LAST_ERROR = "lastError";
     // Written by earlier versions; read once and migrated on the next save.
@@ -138,6 +139,20 @@ public final class UploadConfig {
 
     public static int intervalMinutes(Context context) {
         return clampInterval(prefs(context).getInt(KEY_INTERVAL, DEFAULT_INTERVAL_MINUTES));
+    }
+
+    /** auto / phone / tablet; auto uses WindowSizeClass. */
+    public static String deviceClass(Context context) {
+        String value = prefs(context).getString(KEY_DEVICE_CLASS, "auto");
+        if ("phone".equals(value) || "tablet".equals(value)) {
+            return value;
+        }
+        return "auto";
+    }
+
+    public static void setDeviceClass(Context context, String value) {
+        String stored = "phone".equals(value) || "tablet".equals(value) ? value : "auto";
+        prefs(context).edit().putString(KEY_DEVICE_CLASS, stored).apply();
     }
 
     public static void setIntervalMinutes(Context context, int minutes) {

@@ -22,11 +22,11 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
 
 | 字段 | 来源 | 说明 |
 | --- | --- | --- |
-| `platform` | 客户端判断 | `windows-desktop` / `windows-laptop` / `android` |
+| `platform` | 客户端判断 | `windows-desktop` / `windows-laptop` / `android-phone` / `android-tablet` |
 | `deviceName` | 自动获取 | Windows 主机名；Android `Build.MODEL` |
 | `customName` | 用户配置，可选 | 仅用于展示；不参与设备标识 |
 
-`customName` 非空时展示它，否则展示 `deviceName`。主机名或型号改变会被视为新设备。
+`customName` 非空时展示它，否则展示 `deviceName`。主机名或型号改变会被视为新设备。Android 默认按 `WindowSizeClass` 的宽度类别判断：Medium 及以上（`>= 600dp`）为 `android-tablet`，否则为 `android-phone`；用户可在设置中手动指定，切换后会改变设备键。
 
 ## 请求
 
@@ -69,6 +69,10 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
   "network": {
     "type": "wifi"
   },
+  "audio": {
+    "ringMode": "vibrate",
+    "doNotDisturb": false
+  },
   "screenUsage": [
     { "date": "2026-12-04", "screenOnSec": 18342 },
     { "date": "2026-12-05", "screenOnSec": 20117 },
@@ -77,7 +81,12 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
     { "date": "2026-12-08", "screenOnSec": 21003 },
     { "date": "2026-12-09", "screenOnSec": 19980 },
     { "date": "2026-12-10", "screenOnSec": 7200 }
-  ]
+  ],
+  "health": {
+    "heartRate": { "bpm": 72, "at": "2026-12-10T21:28:11+08:00" },
+    "steps": { "count": 5432, "at": "2026-12-10T21:25:00+08:00" },
+    "sleep": { "minutes": 450, "date": "2026-12-10" }
+  }
 }
 ```
 
@@ -86,11 +95,26 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
 | `battery.percent` | integer \| null | `0..100`；读不到时为 `null` |
 | `battery.charging` | boolean | 是否正在充电 |
 | `network.type` | string | `wifi` / `cellular` / `ethernet` / `vpn` / `bluetooth` / `other` / `none` |
-| `screenUsage` | array \| null | 7 项，按 `date` 升序，最后一项为今天；无使用情况权限时为 `null` |
+| `audio.ringMode` | string | `ring` / `vibrate` / `silent`（响铃 / 震动 / 静音） |
+| `audio.doNotDisturb` | boolean | 免打扰是否开启 |
+| `screenUsage` | array \| null | 按 `date` 升序，最后一项为今天；无使用情况权限时为 `null` |
 | `screenUsage[].date` | string | 设备本地日期 `YYYY-MM-DD` |
 | `screenUsage[].screenOnSec` | integer | 当日亮屏秒数，`>= 0` |
+| `health` | object \| 省略 | Health Connect 数据；无权限或不可用时整段省略 |
+| `health.heartRate` | object \| null | 最近一次心率；无数据时为 `null` |
+| `health.heartRate.bpm` | integer | 每分钟心跳数，`> 0` |
+| `health.heartRate.at` | string | 该次测量时间 |
+| `health.steps` | object \| null | 今日累计步数；无数据时为 `null` |
+| `health.steps.count` | integer | 今日累计步数，`>= 0` |
+| `health.steps.at` | string | 最近一条步数记录的结束时间 |
+| `health.sleep` | object \| null | 最近一天可获取的睡眠；无数据时为 `null` |
+| `health.sleep.minutes` | integer | 该日睡眠总分钟数，`>= 0` |
+| `health.sleep.date` | string | 起床日期（设备本地 `YYYY-MM-DD`） |
 
-`screenUsage: null` 表示无法读取；`[]` 或全 0 表示确实没有亮屏记录。
+`screenUsage: null` 表示无法读取；`[]` 或全 0 表示确实没有亮屏记录。增量上传时
+`screenUsage` 只包含尚未上传成功的日期（最多 7 项），不要求固定 7 项。
+
+`health` 各子项为 `null` 表示该类数据当前不可用，合并时应保留服务端已有值。
 
 ## payload：Desktop
 
@@ -143,10 +167,12 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
 
 | 数据 | 规则 |
 | --- | --- |
-| `battery` / `network` | 以 `sentAt` 为时间戳，不早于已存时间才覆盖 |
+| `battery` / `network` / `audio` | 以 `sentAt` 为时间戳，不早于已存时间才覆盖 |
 | `resource` / `media` | 以各自 `at` 为时间戳，不早于已存时间才覆盖；`media: null` 表示当前无会话或媒体应用未启用 |
 | `apps` | 以显示名称为键 upsert，新时间不早于已存时间才覆盖 |
 | `screenUsage` | 以 `date` 为键 upsert，同一天覆盖旧值 |
+| `health.heartRate` / `health.steps` | 以各自 `at` 为时间戳，不早于已存时间才覆盖；值为 `null` 时保留旧值 |
+| `health.sleep` | 以 `date` 为键 upsert，同一天覆盖旧值；值为 `null` 时保留旧值 |
 | 设备元信息 | `version`、`deviceName`、`customName` 直接覆盖 |
 | `lastSeenAt` | 取 `max(旧值, sentAt)` |
 | 未出现的字段 | 保留服务端已有数据 |
@@ -159,7 +185,7 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
 
 - 只由用户显式触发，客户端在操作前提示会清空服务端历史。
 - 桌面端发送启用应用中的最近 n 个（键为显示名称）及其最后使用时间，以及当前媒体 / 资源状态；媒体应用未启用时 `media` 为 `null`。
-- Android 发送完整的电量、网络与 7 天屏幕时间。
+- Android 发送完整的电量、网络、声音模式、免打扰、7 天屏幕时间与 Health Connect 数据。
 - 不作为失败重试路径。
 
 ## 响应
@@ -219,6 +245,7 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
 - 字符串字段最长 512 字符，服务端可选择拒绝超长值。
 - `sentAt`、`at` 以及 `apps` 的时间值必须带时区；允许客户端时钟偏差 ±24 小时。
 - `screenOnSec >= 0`；`battery.percent` 为 `null` 或 `0..100`。
+- `health.heartRate.bpm > 0`；`health.steps.count` 与 `health.sleep.minutes` 为 `>= 0`；`health.sleep.date` 为 `YYYY-MM-DD`。
 - 服务端应按设备键保存；屏幕使用保留 7 天，标量只保留最新值。
 - 未知字段应被忽略，便于客户端先行升级。
 
@@ -239,10 +266,12 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
 
 ### Android
 
-- 默认关闭上传；可保存多个上传端点（地址 + token），分别启用后同一份数据会依次发送到所有启用的端点。自定义设备名为全局设置。
-- 周期任务受 WorkManager 限制，最短 15 分钟；启用后随周期任务上传。
-- 「立即上传」使用 `merge`；「覆盖上传」先弹确认框，再使用 `overwrite`。
-- 7 天屏幕数据每次全量发送，服务端按日期 upsert；电量与网络发送当前值。
+- 默认关闭上传；可保存多个上传端点（地址 + token），在首页分别启用，同一份数据会依次发送到所有启用的端点。自定义设备名与上传间隔在设置页配置。
+- 自动上传默认关闭，间隔默认 15 分钟、可配置 15–1440 分钟（受 WorkManager 限制）；手动上传不受自动上传开关限制。
+- 「立即上传」在 `merge` 下可选增量或最近 7 天：增量只发送自上次成功上传当天起的屏幕日期（最多 7 天），最近 7 天全量重发；「覆盖上传」先弹确认框，再使用 `overwrite` 发送完整 7 天数据。
+- 电量、网络、声音模式与免打扰每次发送当前值；健康数据来自 Health Connect，未授权或不可用时省略 `health`。
+- `platform` 默认按 `WindowSizeClass` 宽度类别发送 `android-phone` 或 `android-tablet`（Medium 及以上为平板）；设置页可手动指定，手动值优先。
+- 每次上传（手动 / 自动）记录到本地上传历史，最多保留 24 小时；记录包含时间、触发方式、增量 / 7 天 / 覆盖与当时发送的请求体。
 - 无「使用情况访问」权限时发送 `screenUsage: null`。
 
 ## 版本与兼容
