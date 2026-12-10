@@ -88,6 +88,17 @@ func (c *ForegroundCollector) Reset() {
 	c.mu.Unlock()
 }
 
+// Current reports the executable base name and path of the session in
+// progress, or empty strings when no session is open.
+func (c *ForegroundCollector) Current() (app, path string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cur == nil {
+		return "", ""
+	}
+	return c.cur.app, c.cur.path
+}
+
 // Live describes the session in progress for the management panel.
 func (c *ForegroundCollector) Live(now time.Time) (model.Foreground, bool) {
 	c.mu.Lock()

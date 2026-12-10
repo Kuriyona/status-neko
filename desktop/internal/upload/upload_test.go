@@ -73,6 +73,45 @@ func TestBuildRequest(t *testing.T) {
 	}
 }
 
+func TestBuildRequestCurrentApp(t *testing.T) {
+	now := time.Date(2026, 12, 10, 21, 30, 0, 0, time.FixedZone("CST", 8*3600))
+	st := engine.State{
+		HasForeground:  true,
+		Foreground:     model.Foreground{App: "Code.exe"},
+		ForegroundPath: `C:\Users\Kuriy\AppData\Local\Programs\Microsoft VS Code\Code.exe`,
+	}
+	apps := map[string]usage.Entry{
+		"Code.exe":     {Path: st.ForegroundPath, LastUsedAt: now.Add(-time.Hour)},
+		"Spotify.exe":  {Path: `C:\Users\Kuriy\AppData\Roaming\Spotify\Spotify.exe`, LastUsedAt: now.Add(-2 * time.Hour)},
+		"Terminal.exe": {Path: `C:\Users\Kuriy\AppData\Local\Terminal\Terminal.exe`},
+	}
+
+	req := buildRequest(now, Config{}, "host", "0.2.0", "windows-desktop", ModeMerge, st, apps)
+	if got := req.Payload.Apps["Code.exe"]; got != now.Format(time.RFC3339) {
+		t.Fatalf("apps[Code.exe] = %q, want upload time %q", got, now.Format(time.RFC3339))
+	}
+	if got := req.Payload.Apps["Spotify.exe"]; got != now.Add(-2*time.Hour).Format(time.RFC3339) {
+		t.Fatalf("apps[Spotify.exe] = %q, want its own last use", got)
+	}
+	if got := req.Payload.Apps["Terminal.exe"]; got != now.Format(time.RFC3339) {
+		t.Fatalf("apps[Terminal.exe] = %q, want upload time for zero last use", got)
+	}
+
+	// An app the local usage map has never seen is still reported as used now.
+	req = buildRequest(now, Config{}, "host", "0.2.0", "windows-desktop", ModeMerge, st, map[string]usage.Entry{})
+	if got := req.Payload.Apps["Code.exe"]; got != now.Format(time.RFC3339) {
+		t.Fatalf("apps[Code.exe] = %q, want upload time without a usage entry", got)
+	}
+
+	// A system app in the foreground stays out of the payload.
+	st.Foreground = model.Foreground{App: "explorer.exe"}
+	st.ForegroundPath = systemRoot() + `\explorer.exe`
+	req = buildRequest(now, Config{}, "host", "0.2.0", "windows-desktop", ModeMerge, st, nil)
+	if _, ok := req.Payload.Apps["explorer.exe"]; ok {
+		t.Fatalf("apps = %+v, want system app excluded", req.Payload.Apps)
+	}
+}
+
 func TestBuildRequestOverwrite(t *testing.T) {
 	now := time.Now()
 	req := buildRequest(now, Config{}, "host", "0.2.0", "windows-desktop", ModeOverwrite, engine.State{}, nil)

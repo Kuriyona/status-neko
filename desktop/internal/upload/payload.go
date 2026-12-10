@@ -76,6 +76,12 @@ func buildRequest(now time.Time, cfg Config, deviceName, version, platform, mode
 		}
 		payload.Apps[app] = stamp(entry.LastUsedAt, now)
 	}
+	// The app in the foreground is being used right now; it counts as used at
+	// upload time even though its session has not closed yet, and is included
+	// even when the local usage map has no entry for it.
+	if st.HasForeground && st.Foreground.App != "" && !isSystemPath(root, st.ForegroundPath) {
+		payload.Apps[st.Foreground.App] = now.Format(time.RFC3339)
+	}
 	return request{
 		SchemaVersion: SchemaVersion,
 		Client:        Client,

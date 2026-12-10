@@ -129,7 +129,7 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
 | `resource.memTotalBytes` | integer | 总内存字节数 |
 | `resource.gpuPct` | number | `0..100`；无计数器时为 `0` |
 | `resource.at` | string | 采样时间 |
-| `apps` | object | 应用名 → 最后使用时间；键为可执行文件名，系统应用不上传 |
+| `apps` | object | 应用名 → 最后使用时间；键为可执行文件名，系统应用不上传，当前前台应用记为 `sentAt` 时刻 |
 | `apps.*` | string | RFC 3339 带时区 |
 
 不包含 `memPct`，由服务端按 `memUsedBytes / memTotalBytes` 计算。

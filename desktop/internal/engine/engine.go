@@ -20,15 +20,16 @@ const pruneInterval = 6 * time.Hour
 // State is everything the management panel shows. It is comparable, so
 // setting it wakes the view only when something actually changed.
 type State struct {
-	Collecting    bool
-	Resource      model.Resource
-	ResourceAt    time.Time
-	Media         model.Media
-	HasMedia      bool
-	MediaAt       time.Time
-	Foreground    model.Foreground
-	HasForeground bool
-	LastError     string
+	Collecting     bool
+	Resource       model.Resource
+	ResourceAt     time.Time
+	Media          model.Media
+	HasMedia       bool
+	MediaAt        time.Time
+	Foreground     model.Foreground
+	HasForeground  bool
+	ForegroundPath string
+	LastError      string
 }
 
 // Engine owns the collectors and the store. Its methods are
@@ -160,6 +161,7 @@ func (e *Engine) SetCollecting(on bool) {
 	e.state.Collecting = false
 	e.state.HasForeground = false
 	e.state.Foreground = model.Foreground{}
+	e.state.ForegroundPath = ""
 	e.mu.Unlock()
 	e.publish(e.snapshot())
 }
@@ -194,11 +196,13 @@ func (e *Engine) sampleOnce() {
 	e.record(model.Event{Kind: model.KindResource, At: now, Resource: &res})
 	e.applyMedia(now, e.media.Sample())
 	fg, hasFG := e.fg.Live(now)
+	_, fgPath := e.fg.Current()
 	e.mu.Lock()
 	e.state.Resource = res
 	e.state.ResourceAt = now
 	e.state.Foreground = fg
 	e.state.HasForeground = hasFG
+	e.state.ForegroundPath = fgPath
 	e.mu.Unlock()
 	e.publish(e.snapshot())
 }
@@ -245,9 +249,11 @@ func (e *Engine) foregroundLoop() {
 				e.record(ev)
 			}
 			fg, has := e.fg.Live(now)
+			_, fgPath := e.fg.Current()
 			e.mu.Lock()
 			e.state.Foreground = fg
 			e.state.HasForeground = has
+			e.state.ForegroundPath = fgPath
 			e.mu.Unlock()
 			e.publish(e.snapshot())
 		}

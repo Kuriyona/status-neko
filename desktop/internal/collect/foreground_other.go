@@ -23,3 +23,5 @@ func (c *ForegroundCollector) Reset()                       {}
 func (c *ForegroundCollector) Live(time.Time) (model.Foreground, bool) {
 	return model.Foreground{}, false
 }
+
+func (c *ForegroundCollector) Current() (app, path string) { return "", "" }

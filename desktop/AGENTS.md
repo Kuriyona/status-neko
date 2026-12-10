@@ -43,6 +43,7 @@ Windows 后台状态采集器：SMTC 媒体、资源占用、前台应用区间�
 - 关闭窗口只隐藏，退出仅来自托盘或系统；`OnBeforeQuit` 中先停止 uploader 与 `engine`，再关库。
 - 上传默认关闭；token 只放 `config.json`（0600），不写日志、不进 URL。
 - 上传游标 `upload-state.json` 只在成功响应后推进；失败重发依赖服务端按时间戳与键去重。
+- `apps` 中当前前台应用按上传时刻记为刚使用；即使本地 usage 尚无该应用也会包含。
 - 上传地址接受 http/https；平台字段区分 `windows-desktop` / `windows-laptop`。
 
 ## 注意
