@@ -46,7 +46,7 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
 
 | 字段 | 必填 | 类型 | 说明 |
 | --- | --- | --- | --- |
-| `schemaVersion` | 是 | integer | 桌面端 `2`，Android `1`；服务端拒绝高于自身支持的版本 |
+| `schemaVersion` | 是 | integer | 桌面端与 Android 均为 `2`；服务端拒绝高于自身支持的版本 |
 | `client` | 是 | string | `status-neko-desktop` 或 `status-neko-android` |
 | `version` | 是 | string | 客户端版本，与发布版本一致 |
 | `platform` | 是 | string | 见上表 |
@@ -83,9 +83,27 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
     { "date": "2026-12-10", "screenOnSec": 7200 }
   ],
   "health": {
-    "heartRate": { "bpm": 72, "at": "2026-12-10T21:28:11+08:00" },
-    "steps": { "count": 5432, "at": "2026-12-10T21:25:00+08:00" },
-    "sleep": { "minutes": 450, "date": "2026-12-10" }
+    "days": [
+      {
+        "date": "2026-12-04",
+        "steps": 18342,
+        "heartRate": [
+          { "bpm": 72, "at": "2026-12-04T08:00:00+08:00" },
+          { "bpm": 81, "at": "2026-12-04T08:15:00+08:00" }
+        ],
+        "sleep": [
+          {
+            "start": "2026-12-03T23:20:00+08:00",
+            "end": "2026-12-04T07:10:00+08:00",
+            "minutes": 470,
+            "stages": [
+              { "stage": "light", "start": "2026-12-03T23:20:00+08:00", "end": "2026-12-04T00:05:00+08:00" },
+              { "stage": "deep", "start": "2026-12-04T00:05:00+08:00", "end": "2026-12-04T01:40:00+08:00" }
+            ]
+          }
+        ]
+      }
+    ]
   }
 }
 ```
@@ -101,20 +119,26 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
 | `screenUsage[].date` | string | 设备本地日期 `YYYY-MM-DD` |
 | `screenUsage[].screenOnSec` | integer | 当日亮屏秒数，`>= 0` |
 | `health` | object \| 省略 | Health Connect 数据；无权限或不可用时整段省略 |
-| `health.heartRate` | object \| null | 最近一次心率；无数据时为 `null` |
-| `health.heartRate.bpm` | integer | 每分钟心跳数，`> 0` |
-| `health.heartRate.at` | string | 该次测量时间 |
-| `health.steps` | object \| null | 今日累计步数；无数据时为 `null` |
-| `health.steps.count` | integer | 今日累计步数，`>= 0` |
-| `health.steps.at` | string | 最近一条步数记录的结束时间 |
-| `health.sleep` | object \| null | 最近一天可获取的睡眠；无数据时为 `null` |
-| `health.sleep.minutes` | integer | 该日睡眠总分钟数，`>= 0` |
-| `health.sleep.date` | string | 起床日期（设备本地 `YYYY-MM-DD`） |
+| `health.days` | array | 按 `date` 升序的每日健康数据，最多 7 项 |
+| `health.days[].date` | string | 设备本地日期 `YYYY-MM-DD` |
+| `health.days[].steps` | integer | 当日累计步数，`>= 0`；无步数权限时省略 |
+| `health.days[].heartRate` | array | 当日全部心率样本，按 `at` 升序；无心率权限时省略，无样本时为 `[]` |
+| `health.days[].heartRate[].bpm` | integer | 每分钟心跳数，`> 0` |
+| `health.days[].heartRate[].at` | string | 该次测量时间 |
+| `health.days[].sleep` | array | 当日醒来的睡眠会话，按 `start` 升序；无睡眠权限时省略，无数据时为 `[]` |
+| `health.days[].sleep[].start` | string | 入睡时间 |
+| `health.days[].sleep[].end` | string | 醒来时间 |
+| `health.days[].sleep[].minutes` | integer | 该会话分钟数，`>= 0` |
+| `health.days[].sleep[].stages` | array | 该会话的睡眠阶段；无阶段数据时为 `[]` |
+| `health.days[].sleep[].stages[].stage` | string | `unknown` / `awake` / `sleeping` / `out_of_bed` / `light` / `deep` / `rem` / `awake_in_bed` |
+| `health.days[].sleep[].stages[].start` | string | 阶段开始时间 |
+| `health.days[].sleep[].stages[].end` | string | 阶段结束时间 |
 
 `screenUsage: null` 表示无法读取；`[]` 或全 0 表示确实没有亮屏记录。增量上传时
-`screenUsage` 只包含尚未上传成功的日期（最多 7 项），不要求固定 7 项。
+`screenUsage` 与 `health.days` 只包含尚未上传成功的日期（各自最多 7 项），不要求固定 7 项。
 
-`health` 各子项为 `null` 表示该类数据当前不可用，合并时应保留服务端已有值。
+`health` 整段省略表示 Health Connect 不可用；`health.days[].steps` / `heartRate` / `sleep`
+按权限分别省略，表示该类数据当前不可用，合并时应保留服务端已有值。
 
 ## payload：Desktop
 
@@ -171,8 +195,7 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
 | `resource` / `media` | 以各自 `at` 为时间戳，不早于已存时间才覆盖；`media: null` 表示当前无会话或媒体应用未启用 |
 | `apps` | 以显示名称为键 upsert，新时间不早于已存时间才覆盖 |
 | `screenUsage` | 以 `date` 为键 upsert，同一天覆盖旧值 |
-| `health.heartRate` / `health.steps` | 以各自 `at` 为时间戳，不早于已存时间才覆盖；值为 `null` 时保留旧值 |
-| `health.sleep` | 以 `date` 为键 upsert，同一天覆盖旧值；值为 `null` 时保留旧值 |
+| `health.days` | 以 `date` 为键 upsert；出现的天内 `steps` / `heartRate` / `sleep` 分别覆盖，未出现的日期或字段保留旧值 |
 | 设备元信息 | `version`、`deviceName`、`customName` 直接覆盖 |
 | `lastSeenAt` | 取 `max(旧值, sentAt)` |
 | 未出现的字段 | 保留服务端已有数据 |
@@ -185,7 +208,7 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
 
 - 只由用户显式触发，客户端在操作前提示会清空服务端历史。
 - 桌面端发送启用应用中的最近 n 个（键为显示名称）及其最后使用时间，以及当前媒体 / 资源状态；媒体应用未启用时 `media` 为 `null`。
-- Android 发送完整的电量、网络、声音模式、免打扰、7 天屏幕时间与 Health Connect 数据。
+- Android 发送完整的电量、网络、声音模式、免打扰、7 天屏幕时间与 7 天 Health Connect 数据（按天的步数、全部心率样本、睡眠会话与阶段）。
 - 不作为失败重试路径。
 
 ## 响应
@@ -241,12 +264,12 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
 ## 限制与校验
 
 - 请求体上限 256 KiB。
-- `screenUsage` 最多 7 项；`apps` 只包含用户启用的应用，键为显示名称，最多 n 个。
+- `screenUsage` 与 `health.days` 最多各 7 项；`apps` 只包含用户启用的应用，键为显示名称，最多 n 个。
 - 字符串字段最长 512 字符，服务端可选择拒绝超长值。
 - `sentAt`、`at` 以及 `apps` 的时间值必须带时区；允许客户端时钟偏差 ±24 小时。
 - `screenOnSec >= 0`；`battery.percent` 为 `null` 或 `0..100`。
-- `health.heartRate.bpm > 0`；`health.steps.count` 与 `health.sleep.minutes` 为 `>= 0`；`health.sleep.date` 为 `YYYY-MM-DD`。
-- 服务端应按设备键保存；屏幕使用保留 7 天，标量只保留最新值。
+- `health.days[].date` 为 `YYYY-MM-DD`；`steps >= 0`；`heartRate[].bpm > 0`；`sleep[].minutes >= 0`。
+- 服务端应按设备键保存；屏幕使用与健康数据按天保留 7 天，标量只保留最新值。
 - 未知字段应被忽略，便于客户端先行升级。
 
 ## 客户端行为
@@ -268,8 +291,8 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
 
 - 默认关闭上传；可保存多个上传端点（地址 + token），在首页分别启用，同一份数据会依次发送到所有启用的端点。自定义设备名与上传间隔在设置页配置。
 - 自动上传默认关闭，间隔默认 15 分钟、可配置 15–1440 分钟（受 WorkManager 限制）；手动上传不受自动上传开关限制。
-- 「立即上传」在 `merge` 下可选增量或最近 7 天：增量只发送自上次成功上传当天起的屏幕日期（最多 7 天），最近 7 天全量重发；「覆盖上传」先弹确认框，再使用 `overwrite` 发送完整 7 天数据。
-- 电量、网络、声音模式与免打扰每次发送当前值；健康数据来自 Health Connect，未授权或不可用时省略 `health`。
+- 「立即上传」在 `merge` 下可选增量或最近 7 天：增量只发送自上次成功上传当天起的屏幕日期与健康日期（各自最多 7 天），最近 7 天全量重发；「覆盖上传」先弹确认框，再使用 `overwrite` 发送完整 7 天数据。
+- 电量、网络、声音模式与免打扰每次发送当前值；健康数据来自 Health Connect，按天发送步数、全部心率样本、睡眠会话及阶段，未授权或不可用时省略 `health` 或相应字段。
 - `platform` 默认按 `WindowSizeClass` 宽度类别发送 `android-phone` 或 `android-tablet`（Medium 及以上为平板）；设置页可手动指定，手动值优先。
 - 每次上传（手动 / 自动）记录到本地上传历史，最多保留 24 小时；记录包含时间、触发方式、增量 / 7 天 / 覆盖与当时发送的请求体。
 - 无「使用情况访问」权限时发送 `screenUsage: null`。
@@ -277,5 +300,5 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
 ## 版本与兼容
 
 - `schemaVersion` 独立于客户端版本。新增可选字段不升级版本；破坏性变更才升级。
-- 桌面端当前为 `2`（载荷用 `apps`），Android 为 `1`。
+- 桌面端当前为 `2`（载荷用 `apps`）；Android 当前为 `2`（`health` 改为按天的 `days`，Android `1` 的单项健康字段不再发送）。
 - 发布新的 `schemaVersion` 前，服务端应先兼容旧客户端；新客户端不得依赖旧服务端理解新增的可选字段。

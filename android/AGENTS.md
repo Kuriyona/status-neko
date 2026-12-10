@@ -28,7 +28,7 @@ Android 本地状态记录器：首页展示电量、网络、声音模式、免
 | `.../SettingsPage.java` | 设置页：端点增删改、设备名、设备类别（自动 / 手机 / 平板）、上传间隔 |
 | `.../Ui.java` | 共用 View 构建片段 |
 | `.../Recorder.java` | 电量、网络、声音模式、免打扰、`UsageStatsManager` 亮屏时长 |
-| `.../HealthReader.java` | Health Connect 授权与心率 / 步数 / 睡眠读取 |
+| `.../HealthReader.java` | Health Connect 授权与最近 7 天步数 / 心率 / 睡眠（含阶段）读取 |
 | `.../UploadLogStore.java` | 上传历史持久化（SharedPreferences `upload_logs`，保留 24 小时） |
 | `.../Scheduler.java` | 唯一的周期上传任务与可配置间隔 |
 | `.../UploadConfig.java` | 上传设置与最近结果（SharedPreferences `upload`） |
@@ -50,6 +50,7 @@ Android 本地状态记录器：首页展示电量、网络、声音模式、免
 - `Recorder.weeklyScreenTime` 返回按天升序的 7 项，最后一项是今天；界面倒序展示。
 - 上传历史由 `UploadLogStore` 保存，保留不超过 24 小时（上限 200 条），每次上传记录触发方式、模式、范围与请求体；读写均 `synchronized`，损坏的 JSON 视为空存储。
 - 健康数据只从 Health Connect 读取；授权、SDK 不可用或读取失败时省略 `health`，不得伪造数值。Health Connect 的 suspend API 由 `HealthReader` 的阻塞桥接调用，必须在后台线程执行。
+- 上传的健康数据按天（`health.days`，最多 7 天）组织：每日步数合计、当日全部心率样本、按醒来日期归组的睡眠会话与阶段；某类权限缺失时省略对应字段。增量上传与 `screenUsage` 一样从上次成功上传当天起算。
 - 前台实时卡片（电量 / 网络 / 声音模式 / 免打扰）每 1 秒刷新且不显示「更新于」；屏幕时间、健康数据与记录页每 60 秒刷新。
 - 周期任务用 `enqueueUniquePeriodicWork(..., UPDATE)` 保证只有一个实例，关闭时 `cancelUniqueWork`；开关状态与任务状态同步写入。
 - 读取用量统计、Health Connect、上传与写历史等阻塞操作放在后台线程，结果回主线程更新视图。

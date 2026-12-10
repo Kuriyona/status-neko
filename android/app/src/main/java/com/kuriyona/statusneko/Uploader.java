@@ -34,7 +34,7 @@ public final class Uploader {
     public static final String TRIGGER_AUTO = "auto";
 
     private static final String CLIENT = "status-neko-android";
-    private static final int SCHEMA_VERSION = 1;
+    private static final int SCHEMA_VERSION = 2;
     private static final DateTimeFormatter TIME_FORMAT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US);
 
@@ -192,22 +192,10 @@ public final class Uploader {
         audio.put("doNotDisturb", Recorder.doNotDisturb(context));
         payload.put("audio", audio);
 
+        long since = SCOPE_INCREMENTAL.equals(scope) ? incrementalSince(context) : 0;
         if (!Recorder.hasUsageAccess(context)) {
             payload.put("screenUsage", JSONObject.NULL);
         } else {
-            long since = 0;
-            if (SCOPE_INCREMENTAL.equals(scope)) {
-                since = UploadConfig.lastSuccessAt(context);
-                if (since > 0) {
-                    Calendar cal = Calendar.getInstance();
-                    cal.setTimeInMillis(since);
-                    cal.set(Calendar.HOUR_OF_DAY, 0);
-                    cal.set(Calendar.MINUTE, 0);
-                    cal.set(Calendar.SECOND, 0);
-                    cal.set(Calendar.MILLISECOND, 0);
-                    since = cal.getTimeInMillis();
-                }
-            }
             List<Recorder.DailyScreen> days = Recorder.weeklyScreenTime(context);
             JSONArray usage = new JSONArray();
             SimpleDateFormat dateFormat =
@@ -225,11 +213,26 @@ public final class Uploader {
             payload.put("screenUsage", usage);
         }
 
-        JSONObject health = HealthReader.uploadJson(context);
+        JSONObject health = HealthReader.uploadJson(context, since);
         if (health != null) {
             payload.put("health", health);
         }
         return payload;
+    }
+
+    /** Start of the last successful upload day; 0 means no incremental window yet. */
+    private static long incrementalSince(Context context) {
+        long since = UploadConfig.lastSuccessAt(context);
+        if (since <= 0) {
+            return 0;
+        }
+        Calendar cal = Calendar.getInstance();
+        cal.setTimeInMillis(since);
+        cal.set(Calendar.HOUR_OF_DAY, 0);
+        cal.set(Calendar.MINUTE, 0);
+        cal.set(Calendar.SECOND, 0);
+        cal.set(Calendar.MILLISECOND, 0);
+        return cal.getTimeInMillis();
     }
 
     private static String versionName(Context context) {

@@ -12,6 +12,7 @@ import androidx.health.connect.client.request.ReadRecordsRequest;
 import androidx.health.connect.client.response.ReadRecordsResponse;
 import androidx.health.connect.client.time.TimeRangeFilter;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -25,7 +26,9 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -69,6 +72,7 @@ public final class HealthReader {
     private static final DateTimeFormatter TIME_FORMAT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US);
     private static final int PAGE_SIZE = 1000;
+    private static final int MAX_PAGES = 100;
 
     private HealthReader() {
     }
@@ -118,13 +122,7 @@ public final class HealthReader {
         if (client == null) {
             return new Snapshot(false, false, null, null, null, null, null, null);
         }
-        Set<String> granted;
-        try {
-            granted = await(continuation ->
-                    client.getPermissionController().getGrantedPermissions(continuation));
-        } catch (RuntimeException e) {
-            granted = Collections.emptySet();
-        }
+        Set<String> granted = grantedPermissions(client);
 
         Instant now = Instant.now();
         ZoneId zone = ZoneId.systemDefault();
@@ -164,41 +162,218 @@ public final class HealthReader {
                 steps, stepsAt, sleepMinutes, sleepDate);
     }
 
-    /** Health Connect portion of the upload payload; null when permission/availability is missing. */
-    public static JSONObject uploadJson(Context context) {
-        Snapshot snapshot = read(context);
-        if (!snapshot.sdkAvailable || !snapshot.anyPermission) {
+    private static final class HeartSample {
+        final long bpm;
+        final Instant at;
+
+        HeartSample(long bpm, Instant at) {
+            this.bpm = bpm;
+            this.at = at;
+        }
+    }
+
+    private static final class DayHealth {
+        long steps;
+        final List<HeartSample> heartRate = new ArrayList<>();
+        final List<SleepSessionRecord> sleep = new ArrayList<>();
+    }
+
+    /**
+     * Health Connect portion of the upload payload: up to seven days keyed by local date.
+     * {@code sinceMillis} is the start of the last successful upload day; 0 means all seven days.
+     * Returns null when Health Connect or its permissions are unavailable.
+     */
+    public static JSONObject uploadJson(Context context, long sinceMillis) {
+        if (sdkStatus(context) != HealthConnectClient.SDK_AVAILABLE) {
             return null;
         }
+        HealthConnectClient client = client(context);
+        if (client == null) {
+            return null;
+        }
+        Set<String> granted = grantedPermissions(client);
+        if (!granted.contains(READ_STEPS) && !granted.contains(READ_HEART_RATE)
+                && !granted.contains(READ_SLEEP)) {
+            return null;
+        }
+
+        Instant now = Instant.now();
+        ZoneId zone = ZoneId.systemDefault();
+        LocalDate today = now.atZone(zone).toLocalDate();
+        LocalDate firstDate = today.minusDays(6);
+        if (sinceMillis > 0) {
+            LocalDate sinceDate =
+                    Instant.ofEpochMilli(sinceMillis).atZone(zone).toLocalDate();
+            if (sinceDate.isAfter(firstDate)) {
+                firstDate = sinceDate;
+            }
+        }
+        if (firstDate.isAfter(today)) {
+            firstDate = today;
+        }
+        Instant start = firstDate.atStartOfDay(zone).toInstant();
+
+        Map<LocalDate, DayHealth> days = new TreeMap<>();
+        for (LocalDate date = firstDate; !date.isAfter(today); date = date.plusDays(1)) {
+            days.put(date, new DayHealth());
+        }
+
+        boolean stepsRead = granted.contains(READ_STEPS)
+                && readSteps(client, start, now, zone, days);
+        boolean heartRead = granted.contains(READ_HEART_RATE)
+                && readHeartRate(client, start, now, zone, days);
+        boolean sleepRead = granted.contains(READ_SLEEP)
+                && readSleep(client, start, now, zone, days);
+
         try {
+            JSONArray daysJson = new JSONArray();
+            for (Map.Entry<LocalDate, DayHealth> entry : days.entrySet()) {
+                DayHealth day = entry.getValue();
+                JSONObject item = new JSONObject();
+                item.put("date", entry.getKey().toString());
+                if (stepsRead) {
+                    item.put("steps", day.steps);
+                }
+                if (heartRead) {
+                    item.put("heartRate", heartRateJson(day.heartRate));
+                }
+                if (sleepRead) {
+                    item.put("sleep", sleepJson(day.sleep));
+                }
+                daysJson.put(item);
+            }
             JSONObject health = new JSONObject();
-            if (snapshot.heartBpm != null && snapshot.heartAt != null) {
-                JSONObject heart = new JSONObject();
-                heart.put("bpm", snapshot.heartBpm);
-                heart.put("at", format(snapshot.heartAt));
-                health.put("heartRate", heart);
-            } else {
-                health.put("heartRate", JSONObject.NULL);
-            }
-            if (snapshot.steps != null && snapshot.stepsAt != null) {
-                JSONObject steps = new JSONObject();
-                steps.put("count", snapshot.steps);
-                steps.put("at", format(snapshot.stepsAt));
-                health.put("steps", steps);
-            } else {
-                health.put("steps", JSONObject.NULL);
-            }
-            if (snapshot.sleepMinutes != null && snapshot.sleepDate != null) {
-                JSONObject sleep = new JSONObject();
-                sleep.put("minutes", snapshot.sleepMinutes);
-                sleep.put("date", snapshot.sleepDate.toString());
-                health.put("sleep", sleep);
-            } else {
-                health.put("sleep", JSONObject.NULL);
-            }
+            health.put("days", daysJson);
             return health;
         } catch (JSONException e) {
             return null;
+        }
+    }
+
+    private static boolean readSteps(HealthConnectClient client, Instant start, Instant end,
+                                     ZoneId zone, Map<LocalDate, DayHealth> days) {
+        try {
+            String token = null;
+            for (int page = 0; page < MAX_PAGES; page++) {
+                ReadRecordsResponse<StepsRecord> response = readRecords(client,
+                        request(StepsRecord.class, TimeRangeFilter.between(start, end), token));
+                for (StepsRecord record : response.getRecords()) {
+                    DayHealth day = days.get(record.getStartTime().atZone(zone).toLocalDate());
+                    if (day != null) {
+                        day.steps += record.getCount();
+                    }
+                }
+                token = response.getPageToken();
+                if (token == null) {
+                    break;
+                }
+            }
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private static boolean readHeartRate(HealthConnectClient client, Instant start, Instant end,
+                                         ZoneId zone, Map<LocalDate, DayHealth> days) {
+        try {
+            String token = null;
+            for (int page = 0; page < MAX_PAGES; page++) {
+                ReadRecordsResponse<HeartRateRecord> response = readRecords(client,
+                        request(HeartRateRecord.class, TimeRangeFilter.between(start, end), token));
+                for (HeartRateRecord record : response.getRecords()) {
+                    for (HeartRateRecord.Sample sample : record.getSamples()) {
+                        DayHealth day = days.get(sample.getTime().atZone(zone).toLocalDate());
+                        if (day != null) {
+                            day.heartRate.add(
+                                    new HeartSample(sample.getBeatsPerMinute(), sample.getTime()));
+                        }
+                    }
+                }
+                token = response.getPageToken();
+                if (token == null) {
+                    break;
+                }
+            }
+            for (DayHealth day : days.values()) {
+                Collections.sort(day.heartRate, (a, b) -> a.at.compareTo(b.at));
+            }
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private static boolean readSleep(HealthConnectClient client, Instant start, Instant end,
+                                     ZoneId zone, Map<LocalDate, DayHealth> days) {
+        try {
+            String token = null;
+            for (int page = 0; page < MAX_PAGES; page++) {
+                ReadRecordsResponse<SleepSessionRecord> response = readRecords(client,
+                        request(SleepSessionRecord.class,
+                                TimeRangeFilter.between(start, end), token));
+                for (SleepSessionRecord record : response.getRecords()) {
+                    DayHealth day = days.get(record.getEndTime().atZone(zone).toLocalDate());
+                    if (day != null) {
+                        day.sleep.add(record);
+                    }
+                }
+                token = response.getPageToken();
+                if (token == null) {
+                    break;
+                }
+            }
+            for (DayHealth day : days.values()) {
+                Collections.sort(day.sleep,
+                        (a, b) -> a.getStartTime().compareTo(b.getStartTime()));
+            }
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private static JSONArray heartRateJson(List<HeartSample> samples) throws JSONException {
+        JSONArray array = new JSONArray();
+        for (HeartSample sample : samples) {
+            JSONObject item = new JSONObject();
+            item.put("bpm", sample.bpm);
+            item.put("at", format(sample.at));
+            array.put(item);
+        }
+        return array;
+    }
+
+    private static JSONArray sleepJson(List<SleepSessionRecord> sessions) throws JSONException {
+        JSONArray array = new JSONArray();
+        for (SleepSessionRecord session : sessions) {
+            JSONObject item = new JSONObject();
+            item.put("start", format(session.getStartTime()));
+            item.put("end", format(session.getEndTime()));
+            long seconds = Math.max(0,
+                    session.getEndTime().getEpochSecond() - session.getStartTime().getEpochSecond());
+            item.put("minutes", Math.round(seconds / 60.0));
+            JSONArray stages = new JSONArray();
+            for (SleepSessionRecord.Stage stage : session.getStages()) {
+                JSONObject entry = new JSONObject();
+                String name = SleepSessionRecord.STAGE_TYPE_INT_TO_STRING_MAP.get(stage.getStage());
+                entry.put("stage", name == null ? "unknown" : name);
+                entry.put("start", format(stage.getStartTime()));
+                entry.put("end", format(stage.getEndTime()));
+                stages.put(entry);
+            }
+            item.put("stages", stages);
+            array.put(item);
+        }
+        return array;
+    }
+
+    private static Set<String> grantedPermissions(HealthConnectClient client) {
+        try {
+            return await(continuation ->
+                    client.getPermissionController().getGrantedPermissions(continuation));
+        } catch (RuntimeException e) {
+            return Collections.emptySet();
         }
     }
 
