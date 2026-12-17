@@ -181,7 +181,9 @@ public final class HealthReader {
     /**
      * Health Connect portion of the upload payload: up to seven days keyed by local date.
      * {@code sinceMillis} is the start of the last successful upload day; 0 means all seven days.
-     * Returns null when Health Connect or its permissions are unavailable.
+     * The day before the window is also included so overnight sleep sessions that started
+     * before midnight, or synced a day late, are not dropped. Returns null when Health Connect
+     * or its permissions are unavailable.
      */
     public static JSONObject uploadJson(Context context, long sinceMillis) {
         if (sdkStatus(context) != HealthConnectClient.SDK_AVAILABLE) {
@@ -204,14 +206,17 @@ public final class HealthReader {
         if (sinceMillis > 0) {
             LocalDate sinceDate =
                     Instant.ofEpochMilli(sinceMillis).atZone(zone).toLocalDate();
-            if (sinceDate.isAfter(firstDate)) {
-                firstDate = sinceDate;
+            LocalDate windowStart = sinceDate.minusDays(1);
+            if (windowStart.isAfter(firstDate)) {
+                firstDate = windowStart;
             }
         }
         if (firstDate.isAfter(today)) {
             firstDate = today;
         }
-        Instant start = firstDate.atStartOfDay(zone).toInstant();
+        // Query one extra day so sessions grouped on firstDate but starting the previous
+        // evening are still returned.
+        Instant start = firstDate.minusDays(1).atStartOfDay(zone).toInstant();
 
         Map<LocalDate, DayHealth> days = new TreeMap<>();
         for (LocalDate date = firstDate; !date.isAfter(today); date = date.plusDays(1)) {

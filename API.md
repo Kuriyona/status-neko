@@ -136,6 +136,8 @@ Status Neko 客户端把设备状态上传到自建接口。本文是服务端�
 
 `screenUsage: null` 表示无法读取；`[]` 或全 0 表示确实没有亮屏记录。增量上传时
 `screenUsage` 与 `health.days` 只包含尚未上传成功的日期（各自最多 7 项），不要求固定 7 项。
+`health.days` 额外包含上次成功上传日期的前一天，用于补齐跨午夜开始或延迟同步的睡眠会话；
+服务端按 `date` upsert，重复上传同一天是幂等的。
 
 `health` 整段省略表示 Health Connect 不可用；`health.days[].steps` / `heartRate` / `sleep`
 按权限分别省略，表示该类数据当前不可用，合并时应保留服务端已有值。
